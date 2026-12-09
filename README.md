@@ -6,32 +6,69 @@ In accordance with the modular monolith architecture established in P2 (`ADR-01`
 
 For the formal baseline specifications, consult the [P1 requirements proposal (PDF)](docs/Study_Room_Sniper_P1.pdf) and the [P2 analysis and design report (PDF)](docs/Study_Room_Sniper_P2.pdf).
 
-## Running the Application Locally
+## One-Time Environment Setup
 
-Use Python 3.11 or later within an isolated virtual environment, and execute the following commands from the repository root:
+Before running the web application or the application integration tests (`tests/`), create a Python 3.11+ virtual environment and install `requirements.txt` (`Flask` and Windows `tzdata`) from the repository root:
+
+**Windows (PowerShell):**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python -m pip install -r requirements.txt
+```
+
+**macOS / Linux:**
 
 ```sh
-python -m pip install -r requirements.txt
-python -m flask --app run.py run
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+```
+
+*(Calling `.\.venv\Scripts\python` or `.venv/bin/python` directly avoids PowerShell script-activation restrictions; moreover, `run.py` and `tests/` automatically attach a local `.venv` when invoked with a matching system Python interpreter.)*
+
+## Running the Application Locally
+
+Start the Flask web interface from the repository root:
+
+```powershell
+# Windows (PowerShell)
+.\.venv\Scripts\python -m flask --app run.py run
+```
+
+```sh
+# macOS / Linux
+.venv/bin/python -m flask --app run.py run
 ```
 
 Navigate to `http://127.0.0.1:5000` to authenticate a local session, inspect current room availability (`/availability`), create up to five concurrent watches (`UC-01`, `FR-13`), or cancel an active watch (`UC-03`, `FR-09`). Furthermore, in a second terminal, execute an offline fixture read cycle against the shared SQLite store (`S1`):
 
+```powershell
+# Windows (PowerShell)
+.\.venv\Scripts\python -m flask --app run.py fixture-cycle
+```
+
 ```sh
-python -m flask --app run.py fixture-cycle
+# macOS / Linux
+.venv/bin/python -m flask --app run.py fixture-cycle
 ```
 
 By default, both the web process and the background reader resolve the database path from `SRS_DATABASE` when defined, falling back to `src/instance/study-room-sniper.sqlite`. Detailed procedures for configuring approved live reads, enforcing library opening windows (`FR-03`), sharing the rolling-minute request budget (`QR-05`), and inspecting operator read health (`UC-04`, `FR-14`) appear in the [availability worker guide](docs/availability-worker.md).
 
 ## Verification Suites
 
-Execute the application, persistence, and worker integration checks from the repository root:
+After completing **One-Time Environment Setup** above (`pip install -r requirements.txt`), execute the application, persistence, and worker integration checks from the repository root:
 
-```sh
-python -B -m unittest discover -s tests -t .
+```powershell
+# Windows (PowerShell) — works via .\.venv\Scripts\python or plain python once .venv is installed
+.\.venv\Scripts\python -B -m unittest discover -s tests -t .
 ```
 
-Additionally, the standalone reader and fixture replay checks under [`spikes/S-01`](spikes/S-01/README.md) run solely against the Python 3.11 standard library without third-party dependencies:
+```sh
+# macOS / Linux
+.venv/bin/python -B -m unittest discover -s tests -t .
+```
+
+Additionally, the standalone reader and fixture replay checks under [`spikes/S-01`](spikes/S-01/README.md) run solely against the Python 3.11 standard library without third-party dependencies (no virtual environment required):
 
 ```sh
 python -B -S -m unittest discover -s spikes/S-01/tests -t spikes/S-01
