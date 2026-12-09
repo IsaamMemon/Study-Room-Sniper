@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Cancel watch · Study Room Sniper{% endblock %}
+{% block content %}
+<h1>Cancel this watch?</h1>
+<p>{{ _value(watch, 'target_date') }}, {{ _value(watch, 'start_time') }} to {{ _value(watch, 'end_time') }}, minimum group size {{ _value(watch, 'min_group_size') }}.</p>
+<form method="post" class="form-actions">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button class="danger-button" type="submit">Confirm cancellation</button>
+  <a class="secondary-action" href="{{ url_for('web.my_watches') }}">Keep watch</a>
+</form>
+{% endblock %}

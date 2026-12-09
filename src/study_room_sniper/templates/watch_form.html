@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}New watch · Study Room Sniper{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>New watch</h1>
+    <p>Choose a date and time range in Dallas time. A slot must fit entirely inside this range.</p>
+  </div>
+  <a class="secondary-action" href="{{ url_for('web.availability') }}">Browse room availability</a>
+</div>
+
+<div class="capacity-hint" role="note">
+  {% if capacity_tiers %}
+  <p><strong>Listed room capacities:</strong> {{ active_rooms_count }} active rooms support {{ capacity_tiers|join(', ') }} seats.</p>
+  {% else %}
+  <p><strong>Listed room capacities:</strong> McDermott Library study, smart, and mindfulness rooms typically seat 2, 4, 6, 8, or 10 people.</p>
+  {% endif %}
+  <p><strong>Watch limit:</strong> You have {{ active_watches_count }} of 5 active watches.</p>
+</div>
+
+<form method="post" class="form-card">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <label for="target_date">Date</label>
+  <input id="target_date" name="target_date" type="date" required min="{{ min_date }}" max="{{ max_date }}" value="{{ values.target_date }}">
+  <label for="start_time">Start time</label>
+  <input id="start_time" name="start_time" type="time" required value="{{ values.start_time }}">
+  <label for="end_time">End time</label>
+  <input id="end_time" name="end_time" type="time" required value="{{ values.end_time }}">
+  <label for="min_group_size">Minimum group size</label>
+  <input id="min_group_size" name="min_group_size" type="number" min="1" max="{{ max_capacity }}" step="1" required value="{{ values.min_group_size }}">
+  <div class="form-actions">
+    <button type="submit">Save watch</button>
+    <a class="secondary-action" href="{{ url_for('web.my_watches') }}">Cancel</a>
+  </div>
+</form>
+
+<section class="preview-panel" aria-labelledby="matching-slots-heading">
+  <div class="preview-header">
+    <h2 id="matching-slots-heading">Currently free matching slots (latest snapshot)</h2>
+    {% if preview_checked_at %}
+    <span class="badge {% if preview_is_live %}badge-live{% else %}badge-fixture{% endif %}">
+      {% if preview_is_live %}Live LibCal{% else %}Fixture{% endif %}
+    </span>
+    {% endif %}
+  </div>
+  {% if preview_checked_at %}
+  <p class="snapshot-meta">
+    Snapshot checked: <time datetime="{{ preview_checked_at }}">{{ preview_checked_at_display or preview_checked_at }}</time>
+    {% if preview_has_window %} · Filtered to your selected date and window{% endif %}
+  </p>
+  {% if preview_slots %}
+  <p>These rooms are already shown as open in the latest snapshot — you can book directly on LibCal now:</p>
+  <ul class="slot-list">
+    {% for slot in preview_slots %}
+    <li class="slot-card">
+      <div>
+        <strong>{{ slot.room_name }}</strong>
+        {% if slot.capacity %}<span class="badge badge-capacity">{{ slot.capacity }} seats</span>{% endif %}
+        <div class="slot-time">
+          {{ slot.local_date }} · {{ slot.local_start }}–{{ slot.local_end }} {{ slot.tz_label }}
+        </div>
+      </div>
+      {% if slot.booking_url %}
+      <a class="button button-small" href="{{ slot.booking_url }}" target="_blank" rel="noopener noreferrer">Book on LibCal</a>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% if preview_total_count > preview_slots|length %}
+  <p class="snapshot-meta">Showing {{ preview_slots|length }} of {{ preview_total_count }} matching slots. <a href="{{ url_for('web.availability', target_date=values.target_date, min_group_size=values.min_group_size) }}">View all in Room availability</a>.</p>
+  {% endif %}
+  {% else %}
+  <p>No upcoming free slots in the latest snapshot match these criteria yet. Save this watch to be notified when an opening appears.</p>
+  {% endif %}
+  {% else %}
+  <p>No completed availability snapshot has been recorded yet. Save your watch and the worker will check upcoming openings.</p>
+  {% endif %}
+</section>
+{% endblock %}

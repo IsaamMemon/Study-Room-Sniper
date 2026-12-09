@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% block title %}Reader health · Study Room Sniper{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Availability reader health</h1>
+    <p>Operator diagnostics without student personal information. Available only in the local operator demo session.</p>
+  </div>
+  {% if live_failures_last_hour == 0 and failed_last_hour == 0 and latest_snapshot_at %}
+  <span class="badge status-ok">Healthy</span>
+  {% elif live_failures_last_hour > 0 or failed_last_hour > 0 %}
+  <span class="badge status-warn">Recent failures</span>
+  {% else %}
+  <span class="badge badge-fixture">Awaiting reads</span>
+  {% endif %}
+</div>
+
+<div class="health-grid">
+  <section class="health-card" aria-labelledby="snapshot-inventory-heading">
+    <h2 id="snapshot-inventory-heading">Latest snapshot &amp; inventory</h2>
+    <dl class="metric-list">
+      <dt>Latest completed snapshot</dt>
+      <dd>
+        {% if latest_snapshot_at %}
+        <time datetime="{{ latest_snapshot_at }}">{{ latest_snapshot_at }}</time>
+        {% if latest_snapshot_display %}<span class="metric-sub">{{ latest_snapshot_display }}</span>{% endif %}
+        {% else %}
+        No completed snapshot recorded
+        {% endif %}
+      </dd>
+      <dt>Active rooms</dt>
+      <dd>{{ active_rooms_count }}</dd>
+      <dt>Upcoming free slots</dt>
+      <dd>{{ free_slots_count }}</dd>
+    </dl>
+  </section>
+
+  <section class="health-card" aria-labelledby="live-reader-heading">
+    <h2 id="live-reader-heading">Live availability</h2>
+    <dl class="metric-list">
+      <dt>Last complete live read</dt>
+      <dd>
+        {% if last_live_success_at %}
+        <time datetime="{{ last_live_success_at }}">{{ last_live_success_at }}</time>
+        {% if last_live_success_display %}<span class="metric-sub">{{ last_live_success_display }}</span>{% endif %}
+        {% else %}
+        No live read recorded
+        {% endif %}
+      </dd>
+      <dt>Failed live cycles in the last hour</dt>
+      <dd>{{ live_failures_last_hour }}</dd>
+      <dt>Failed confirmations in the last hour</dt>
+      <dd>{{ confirmation_failures_last_hour }}</dd>
+      <dt>Last live error code</dt>
+      <dd>{{ last_live_error_code or "None" }}</dd>
+    </dl>
+  </section>
+
+  <section class="health-card" aria-labelledby="overall-cycles-heading">
+    <h2 id="overall-cycles-heading">All read cycles (last hour)</h2>
+    <dl class="metric-list">
+      <dt>Last successful complete read</dt>
+      <dd>
+        {% if last_success_at %}
+        <time datetime="{{ last_success_at }}">{{ last_success_at }}</time>
+        {% if last_success_display %}<span class="metric-sub">{{ last_success_display }}</span>{% endif %}
+        {% else %}
+        No successful read recorded
+        {% endif %}
+      </dd>
+      <dt>Failed cycles</dt>
+      <dd>{{ failed_last_hour }}</dd>
+      <dt>Total cycles</dt>
+      <dd>{{ total_cycles_last_hour }}</dd>
+      <dt>Last error code</dt>
+      <dd>{{ last_error_code or "None" }}</dd>
+    </dl>
+  </section>
+</div>
+
+{% if current_netid %}
+<p class="health-back"><a class="secondary-action" href="{{ url_for('web.index') }}">Return to watch list</a></p>
+{% else %}
+<p class="health-back"><a class="secondary-action" href="{{ url_for('web.demo_sign_in') }}">Go to demo sign-in</a></p>
+{% endif %}
+{% endblock %}

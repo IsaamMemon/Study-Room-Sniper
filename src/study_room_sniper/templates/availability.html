@@ -1,0 +1,108 @@
+{% extends "base.html" %}
+{% block title %}Room availability · Study Room Sniper{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>Room availability</h1>
+    <p>Read-only view of the latest completed availability snapshot in Dallas time (America/Chicago).</p>
+  </div>
+  <a class="button" href="{{ url_for('web.new_watch', target_date=filter_date, min_group_size=filter_group_size) }}">New watch</a>
+</div>
+
+<section class="snapshot-summary" aria-label="Latest snapshot status">
+  <div class="snapshot-summary-row">
+    <div>
+      <strong>Latest snapshot:</strong>
+      {% if checked_at %}
+      <time datetime="{{ checked_at }}">{{ checked_at_display or checked_at }}</time>
+      {% else %}
+      No completed availability snapshot recorded yet.
+      {% endif %}
+    </div>
+    {% if checked_at %}
+    <span class="badge {% if is_live %}badge-live{% else %}badge-fixture{% endif %}">
+      {% if is_live %}Live LibCal{% else %}Fixture{% endif %}
+    </span>
+    {% endif %}
+  </div>
+</section>
+
+<section class="filter-panel" aria-labelledby="filter-heading">
+  <h2 id="filter-heading">Filter open slots</h2>
+  <form method="get" action="{{ url_for('web.availability') }}" class="filter-form">
+    <div class="filter-field">
+      <label for="avail_target_date">Date</label>
+      <input id="avail_target_date" name="target_date" type="date" min="{{ min_date }}" max="{{ max_date }}" value="{{ filter_date }}">
+    </div>
+    <div class="filter-field">
+      <label for="avail_min_group_size">Minimum group size</label>
+      <input id="avail_min_group_size" name="min_group_size" type="number" min="1" step="1" value="{{ filter_group_size }}">
+    </div>
+    <div class="filter-actions">
+      <button type="submit">Apply filter</button>
+      <a class="secondary-action" href="{{ url_for('web.availability') }}">Reset</a>
+    </div>
+  </form>
+</section>
+
+<section class="availability-section" aria-labelledby="upcoming-slots-heading">
+  <h2 id="upcoming-slots-heading">Upcoming free slots ({{ slots|length }})</h2>
+  {% if slots %}
+  <div class="slot-list">
+    {% for slot in slots %}
+    <article class="slot-card">
+      <div class="slot-info">
+        <div class="slot-title">
+          <strong>{{ slot.room_name }}</strong>
+          {% if slot.capacity %}<span class="badge badge-capacity">{{ slot.capacity }} seats</span>{% endif %}
+        </div>
+        <div class="slot-time">
+          {{ slot.local_date }} · {{ slot.local_start }}–{{ slot.local_end }} {{ slot.tz_label }}
+        </div>
+      </div>
+      <div class="slot-actions">
+        {% if slot.booking_url %}
+        <a class="button button-small" href="{{ slot.booking_url }}" target="_blank" rel="noopener noreferrer">Book on LibCal</a>
+        {% endif %}
+        {% if slot.local_date and slot.start_time_24 and slot.end_time_24 %}
+        <a class="secondary-action" href="{{ url_for('web.new_watch', target_date=slot.local_date, start_time=slot.start_time_24, end_time=slot.end_time_24, min_group_size=filter_group_size) }}">Watch this window</a>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <p>
+      {% if checked_at %}
+      No upcoming free slots match your current filter.
+      {% else %}
+      No availability snapshot has been recorded yet. Create a watch to be notified when rooms open.
+      {% endif %}
+    </p>
+    <a class="button" href="{{ url_for('web.new_watch', target_date=filter_date, min_group_size=filter_group_size) }}">Create a watch</a>
+  </div>
+  {% endif %}
+</section>
+
+<section class="availability-section" aria-labelledby="active-rooms-heading">
+  <h2 id="active-rooms-heading">Listed active rooms ({{ rooms|length }})</h2>
+  {% if rooms %}
+  <div class="room-grid">
+    {% for room in rooms %}
+    <article class="room-card">
+      <div class="room-card-header">
+        <strong>{{ room.name }}</strong>
+        {% if room.capacity %}<span class="badge badge-capacity">{{ room.capacity }} seats</span>{% endif %}
+      </div>
+      {% if room.booking_url %}
+      <a class="text-action" href="{{ room.booking_url }}" target="_blank" rel="noopener noreferrer">View on LibCal</a>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="snapshot-meta">No active rooms have been synced to the local database yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

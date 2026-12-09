@@ -1,0 +1,159 @@
+"""Adapt the configured LibCal sources to one application read cycle."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+import inspect
+import math
+import time
+from typing import TYPE_CHECKING, Any
+
+from ..campus_time import as_utc, utc_stamp
+
+if TYPE_CHECKING:
+    from study_room_libcal import AvailabilityScraper, Room
+
+
+SlotKey = tuple[str, str, str]
+
+
+def slot_key(slot: Mapping[str, Any]) -> SlotKey:
+    """Identify an application slot by its source room and canonical UTC interval."""
+    return str(slot["room_id"]), str(slot["slot_start"]), str(slot["slot_end"])
+
+
+@dataclass(frozen=True)
+class LiveSnapshot:
+    rooms: list[dict[str, Any]]
+    slots: list[dict[str, Any]]
+    source_rooms: tuple[tuple[Room, ...], ...]
+
+
+@dataclass(frozen=True)
+class LiveConfirmation:
+    confirmed: frozenset[SlotKey]
+    failures: int = 0
+    error_code: str | None = None
+
+
+def _supports_rooms_parameter(scraper: object) -> bool:
+    poll_live = getattr(scraper, "poll_live", None)
+    if not callable(poll_live):
+        return False
+    try:
+        signature = inspect.signature(poll_live)
+    except (TypeError, ValueError):
+        return False
+    return "rooms" in signature.parameters or any(
+        param.kind is inspect.Parameter.VAR_KEYWORD
+        for param in signature.parameters.values()
+    )
+
+
+class LiveAvailabilityReader:
+    """Read all configured partitions and confirm once per affected partition."""
+
+    def __init__(
+        self,
+        sources: Sequence[tuple[AvailabilityScraper, int]],
+        *,
+        room_cache_ttl_seconds: float = 900.0,
+        monotonic_clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._sources = tuple(sources)
+        if not self._sources or any(count < 1 for _, count in self._sources):
+            raise ValueError("Live availability requires at least one source with expected rooms")
+        if (
+            isinstance(room_cache_ttl_seconds, bool)
+            or not isinstance(room_cache_ttl_seconds, (int, float))
+            or not math.isfinite(room_cache_ttl_seconds)
+            or room_cache_ttl_seconds < 0
+        ):
+            raise ValueError("room_cache_ttl_seconds must be a non-negative finite number")
+        if not callable(monotonic_clock):
+            raise ValueError("monotonic_clock must be callable")
+        self.rooms_expected = sum(count for _, count in self._sources)
+        self._room_cache_ttl_seconds = float(room_cache_ttl_seconds)
+        self._monotonic_clock = monotonic_clock
+        self._accepts_rooms = tuple(_supports_rooms_parameter(scraper) for scraper, _ in self._sources)
+        self._room_cache: dict[int, tuple[tuple[Room, ...], float]] = {}
+
+    def read(self, target_dates: Sequence[date]) -> LiveSnapshot:
+        from study_room_libcal import ScraperError, ValidationError
+
+        rooms: list[dict[str, Any]] = []
+        slots: list[dict[str, Any]] = []
+        source_rooms: list[tuple[Room, ...]] = []
+        seen_rooms: set[int] = set()
+        for idx, (scraper, expected) in enumerate(self._sources):
+            now = self._monotonic_clock()
+            cached = self._room_cache.get(idx)
+            cached_rooms: tuple[Room, ...] | None = None
+            if cached is not None and self._room_cache_ttl_seconds > 0:
+                entry_rooms, cached_at = cached
+                if (now - cached_at) < self._room_cache_ttl_seconds:
+                    cached_rooms = entry_rooms
+                else:
+                    self._room_cache.pop(idx, None)
+            try:
+                if cached_rooms is not None and self._accepts_rooms[idx]:
+                    snapshot, _ = scraper.poll_live(target_dates=target_dates, rooms=cached_rooms)
+                else:
+                    snapshot, _ = scraper.poll_live(target_dates=target_dates)
+                if len(snapshot.rooms) != expected:
+                    raise ValidationError("Live inventory count differs from the configured scope")
+                room_ids = {room.room_id for room in snapshot.rooms}
+                if seen_rooms.intersection(room_ids):
+                    raise ValidationError("Live inventory contains a room from multiple sources")
+            except (ScraperError, ValidationError):
+                self._room_cache.pop(idx, None)
+                raise
+            if cached_rooms is None and self._room_cache_ttl_seconds > 0 and self._accepts_rooms[idx]:
+                self._room_cache[idx] = (snapshot.rooms, self._monotonic_clock())
+            seen_rooms.update(room_ids)
+            source_rooms.append(snapshot.rooms)
+            payload = snapshot.to_prototype_payload()
+            booking_urls = {str(room.room_id): room.booking_url for room in snapshot.rooms}
+            rooms.extend(
+                {**room, "booking_url": booking_urls[room["source_room_id"]]}
+                for room in payload["rooms"]
+            )
+            for slot in payload["slots"]:
+                slots.append({
+                    **slot,
+                    "slot_start": utc_stamp(slot["slot_start"]),
+                    "slot_end": utc_stamp(slot["slot_end"]),
+                })
+        return LiveSnapshot(rooms, slots, tuple(source_rooms))
+
+    def confirm(self, snapshot: LiveSnapshot, candidates: Collection[SlotKey]) -> LiveConfirmation:
+        from study_room_libcal import ScraperError
+
+        confirmed: set[SlotKey] = set()
+        failures = 0
+        error_code = None
+        for idx, ((scraper, _), rooms) in enumerate(
+            zip(self._sources, snapshot.source_rooms, strict=True)
+        ):
+            partition_ids = {str(room.room_id) for room in rooms}
+            keys = {
+                (int(room_id), as_utc(start), as_utc(end))
+                for room_id, start, end in candidates
+                if room_id in partition_ids
+            }
+            if not keys:
+                continue
+            try:
+                fresh = scraper.confirm_slots_live(tuple(sorted(keys)), rooms=rooms)
+            except ScraperError as exc:
+                self._room_cache.pop(idx, None)
+                failures += 1
+                error_code = error_code or type(exc).__name__
+                continue
+            confirmed.update(
+                (str(room_id), utc_stamp(start), utc_stamp(end))
+                for room_id, start, end in keys.intersection(fresh)
+            )
+        return LiveConfirmation(frozenset(confirmed), failures, error_code)

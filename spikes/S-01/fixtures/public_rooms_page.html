@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Eugene McDermott Library — Study Rooms | LibCal</title>
+</head>
+<body>
+  <main id="s-lc-public-main">
+    <h1>Eugene McDermott Library Study Rooms</h1>
+    <p class="legend">Green = Available, Red = Unavailable / Checked Out</p>
+    <!--
+      Decoy HTML comment — must NEVER be parsed as a room resource:
+      resources.push({
+        id: "eid_99999",
+        eid: 99999,
+        lid: 3972,
+        gid: 6673,
+        capacity: 12,
+        title: "HTML Comment Decoy Room",
+        url: "/space/99999"
+      });
+    -->
+    <div id="decoy-non-script" data-sample='resources.push({eid: 99998, lid: 3972, gid: 6673, capacity: 10, title: "Attribute Decoy", url: "/space/99998"})'>
+      resources.push({eid: 99997, lid: 3972, gid: 6673, capacity: 10, title: "Body Text Decoy", url: "/space/99997"});
+    </div>
+  </main>
+
+  <script>
+    // Decoy executable JavaScript — parser must stay purely static and never execute this.
+    if (typeof window === "undefined") {
+      throw new Error("Fixture script must never be executed");
+    }
+    var otherItems = [];
+    otherItems.push({
+      eid: 99996,
+      title: "Not a LibCal resources array"
+    });
+
+    var resources = [];
+    resources.push({
+      id: "eid_24501",
+      eid: 24501,
+      lid: 3972,
+      gid: 6673,
+      capacity: 6,
+      title: "MC 2.404 \u2014 \"Quiet\" Group Study (Floor 2\/North)",
+      url: "/space/24501",
+      grouping: "Group Study Rooms",
+      meta: {
+        floor: "2",
+        note: "Nested {braces} inside string"
+      },
+    });
+    resources.push({
+      "id": "eid_24502",
+      "eid": 24502,
+      "lid": 3972,
+      "gid": 6673,
+      "capacity": 4,
+      "title": "MC 3.210 (Group Study \/ Whiteboard)",
+      "url": "\/space\/24502",
+      "grouping": "Group Study Rooms"
+    });
+    resources.push({
+      id: 'eid_26810',
+      eid: 26810,
+      lid: 4255,
+      gid: 7102,
+      capacity: 8,
+      title: "MC 4.412 \u2014 Smart Room (A\/V \u0026 Display)",
+      url: 'https://libcal.utdallas.edu/space/26810',
+      grouping: 'Smart Rooms',
+      features: ["Display", "HDMI"],
+    });
+  </script>
+</body>
+</html>

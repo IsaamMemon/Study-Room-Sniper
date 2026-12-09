@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}My watches · Study Room Sniper{% endblock %}
+{% block content %}
+<div class="page-heading">
+  <div>
+    <h1>My watches</h1>
+    <p>Signed in as <strong>{{ current_netid }}</strong></p>
+  </div>
+  <div class="heading-actions">
+    <a class="secondary-action" href="{{ url_for('web.availability') }}">Room availability</a>
+    <a class="button" href="{{ url_for('web.new_watch') }}">New watch</a>
+  </div>
+</div>
+{% if watches %}
+<div class="watch-list">
+  {% for watch in watches %}
+  {% set watch_id = _value(watch, 'id') %}
+  {% set matches = (alerts_by_watch.get(watch_id) or alerts_by_watch.get(watch_id|int)) if alerts_by_watch is defined and watch_id is not none else None %}
+  <div class="watch-entry">
+    <article class="watch-card">
+      <div>
+        <h2>{{ _value(watch, 'target_date') }} · {{ _value(watch, 'start_time') }}–{{ _value(watch, 'end_time') }}</h2>
+        <p>Minimum group size: {{ _value(watch, 'min_group_size') }}</p>
+        <p>Status: <span class="status">{{ _value(watch, 'status', 'Active')|capitalize }}</span></p>
+      </div>
+      {% if _value(watch, 'status', '')|lower == 'active' %}
+      <a class="text-action" href="{{ url_for('web.cancel_watch', watch_id=watch_id) }}">Cancel</a>
+      {% endif %}
+    </article>
+    {% if matches %}
+    <section class="watch-matches" aria-label="Matched room openings">
+      <div class="watch-matches-header">
+        <span class="badge badge-match">{{ matches|length }} matched opening{% if matches|length != 1 %}s{% endif %}</span>
+        <span class="match-note">Complete any reservation directly on LibCal.</span>
+      </div>
+      <ul class="match-list">
+        {% for match in matches %}
+        <li class="match-item">
+          <div>
+            <strong>{{ match.room_name }}</strong>
+            {% if match.capacity %}<span class="badge badge-capacity">{{ match.capacity }} seats</span>{% endif %}
+            <div class="slot-time">
+              {{ match.local_date }} · {{ match.local_start }}–{{ match.local_end }} {{ match.tz_label }}
+            </div>
+          </div>
+          {% if match.booking_url %}
+          <a class="button button-small" href="{{ match.booking_url }}" target="_blank" rel="noopener noreferrer">Book on LibCal</a>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<section class="empty-state">
+  <h2>No watches yet</h2>
+  <p>Create a watch or browse current room availability to try the prototype flow.</p>
+  <div class="form-actions">
+    <a class="button" href="{{ url_for('web.new_watch') }}">Create a watch</a>
+    <a class="secondary-action" href="{{ url_for('web.availability') }}">Browse room availability</a>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,67 @@
+{
+  "approval_reference": "UT Dallas McDermott Library public LibCal read-only polling (local evaluation, <= 15 req/min)",
+  "requests_per_minute": 15,
+  "interval_seconds": 90,
+  "open_windows": [
+    {
+      "opens": "2026-12-09T07:30:00-06:00",
+      "closes": "2026-12-09T23:30:00-06:00"
+    },
+    {
+      "opens": "2026-12-10T07:30:00-06:00",
+      "closes": "2026-12-10T23:30:00-06:00"
+    },
+    {
+      "opens": "2026-12-11T07:30:00-06:00",
+      "closes": "2026-12-11T23:30:00-06:00"
+    },
+    {
+      "opens": "2026-12-12T07:30:00-06:00",
+      "closes": "2026-12-12T23:30:00-06:00"
+    },
+    {
+      "opens": "2026-12-13T07:30:00-06:00",
+      "closes": "2026-12-13T23:30:00-06:00"
+    },
+    {
+      "opens": "2026-12-14T07:30:00-06:00",
+      "closes": "2026-12-14T23:30:00-06:00"
+    },
+    {
+      "opens": "2026-12-15T07:30:00-06:00",
+      "closes": "2026-12-15T23:30:00-06:00"
+    },
+    {
+      "opens": "2026-12-16T07:30:00-06:00",
+      "closes": "2026-12-16T23:30:00-06:00"
+    }
+  ],
+  "sources": [
+    {
+      "page_url": "https://libcal.utdallas.edu/spaces?lid=3972&gid=6673",
+      "slots_url": "https://libcal.utdallas.edu/spaces/availability/grid",
+      "slots_format": "libcal-grid",
+      "grid_naive_local": true,
+      "ignore_unlisted_grid_rooms": false,
+      "ignored_room_ids": [25205, 25207],
+      "room_ids": [25197, 25203, 25204, 25212, 29701, 135764, 135766, 150306]
+    },
+    {
+      "page_url": "https://libcal.utdallas.edu/spaces?gid=7112&lid=4255",
+      "slots_url": "https://libcal.utdallas.edu/spaces/availability/grid",
+      "slots_format": "libcal-grid",
+      "grid_naive_local": true,
+      "ignore_unlisted_grid_rooms": false,
+      "ignored_room_ids": [25199, 25211],
+      "room_ids": [25196, 25198, 25206, 25209, 26722, 26723]
+    },
+    {
+      "page_url": "https://libcal.utdallas.edu/spaces?lid=16674&gid=35207",
+      "slots_url": "https://libcal.utdallas.edu/spaces/availability/grid",
+      "slots_format": "libcal-grid",
+      "grid_naive_local": true,
+      "ignore_unlisted_grid_rooms": false,
+      "room_ids": [140582]
+    }
+  ]
+}
