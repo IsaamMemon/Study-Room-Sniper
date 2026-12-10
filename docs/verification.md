@@ -2,6 +2,10 @@
 
 Use the tracked P1 requirements as the acceptance baseline. This guide describes how to verify them and identifies the subset exercised by the P2 spike. Check live-dependent criteria after the matching source, identity or provider is approved. The [P2 trace](traceability.md) maps each check to its use case and design decision.
 
+## Local demo evidence
+
+Use the [fixture walkthrough](../README.md#run-the-fixture-demo) with a fresh SQLite database. Record the branch and commit, then capture the room preview, one simulated alert, the zero-claim replay, the cancelled watch and operator health. Use a second demo profile to check that each student sees only their own watches. This walkthrough covers the local watch flow. Campus authentication, email-provider acceptance and the sustained live polling checks below require separate evidence.
+
 ## Functional checks
 
 Use a controllable library stub, a clock that can be advanced, two distinct student identities, an operator identity, and separate email and push sinks. Capture release, read, confirmation, dispatch and acceptance timestamps on the same clock. Keep test personal information synthetic.

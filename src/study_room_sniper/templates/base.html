@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Study Room Sniper{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('web.static', filename='app.css') }}">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="site-header">
+    <a class="brand" href="{{ url_for('web.index') }}">Study Room Sniper</a>
+    {% if current_netid %}
+    <nav aria-label="Main navigation">
+      <a{% if request.endpoint in ('web.my_watches', 'web.new_watch', 'web.cancel_watch') %} class="nav-link is-active" aria-current="page"{% else %} class="nav-link"{% endif %} href="{{ url_for('web.my_watches') }}">My watches</a>
+      <a{% if request.endpoint == 'web.availability' %} class="nav-link is-active" aria-current="page"{% else %} class="nav-link"{% endif %} href="{{ url_for('web.availability') }}">Room availability</a>
+      <span class="nav-user" aria-label="Signed-in profile">{{ current_netid }}</span>
+      <form method="post" action="{{ url_for('web.demo_sign_out') }}" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="link-button" type="submit">Sign out</button>
+      </form>
+    </nav>
+    {% elif demo_role == 'operator' %}
+    <nav aria-label="Main navigation">
+      <a class="nav-link is-active" aria-current="page" href="/operator/health">Operator health</a>
+      <form method="post" action="{{ url_for('web.demo_sign_out') }}" class="inline-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="link-button" type="submit">Sign out</button>
+      </form>
+    </nav>
+    {% endif %}
+  </header>
+  <main id="main" class="container">
+    <section class="demo-banner" aria-label="Prototype limitation">
+      <strong>Local demo</strong> · The app reads public LibCal availability. Sign-in uses demo profiles, and email alerts are simulated.
+    </section>
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+      <section class="messages" aria-label="Status messages" aria-live="polite">
+        {% for category, message in messages %}
+        <p class="message message-{{ category }}">{{ message }}</p>
+        {% endfor %}
+      </section>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">Prototype for McDermott Library study room availability alerts.</footer>
+</body>
+</html>

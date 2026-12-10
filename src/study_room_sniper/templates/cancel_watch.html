@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Cancel watch · Study Room Sniper{% endblock %}
+{% block content %}
+{% set w = format_watch(watch) %}
+<h1>Cancel this watch?</h1>
+<section class="form-card" aria-label="Watch cancellation details">
+  <p><strong>Requested window:</strong> {{ w.summary }}</p>
+  <p><strong>Minimum group size:</strong> {{ w.min_group_size }} seat{% if w.min_group_size != 1 %}s{% endif %}</p>
+  <p class="snapshot-meta">Cancelling stops future availability checks and matching alerts for this watch immediately.</p>
+  <form method="post" class="form-actions">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="danger-button" type="submit">Confirm cancellation</button>
+    <a class="secondary-action" href="{{ url_for('web.my_watches') }}">Keep watch</a>
+  </form>
+</section>
+{% endblock %}

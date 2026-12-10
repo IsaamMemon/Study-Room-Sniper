@@ -1,0 +1,14 @@
+/.venv/
+/availability-config.json
+.~lock.*#
+/venv/
+/instance/
+/src/instance/
+/data/
+/.env
+__pycache__/
+*.py[cod]
+*.worker-lock
+*.worker-lock-journal
+*.worker-backoff
+*.worker-backoff.tmp

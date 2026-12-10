@@ -1,0 +1,50 @@
+{
+  "approval_reference": "REPLACE_WITH_LIBRARY_APPROVAL",
+  "requests_per_minute": 20,
+  "interval_seconds": 30,
+  "open_windows": [
+    {
+      "opens": "2026-12-09T07:00:00-06:00",
+      "closes": "2026-12-10T00:00:00-06:00"
+    },
+    {
+      "opens": "2026-12-10T07:00:00-06:00",
+      "closes": "2026-12-11T00:00:00-06:00"
+    },
+    {
+      "opens": "2026-12-11T07:00:00-06:00",
+      "closes": "2026-12-16T20:00:00-06:00"
+    }
+  ],
+  "sources": [
+    {
+      "page_url": "https://libcal.utdallas.edu/spaces?lid=3972&gid=6673",
+      "slots_url": "https://libcal.utdallas.edu/spaces/availability/grid",
+      "slots_format": "libcal-grid",
+      "grid_naive_local": true,
+      "ignore_unlisted_grid_rooms": false,
+      "allow_known_room_toggles": true,
+      "ignored_room_ids": [25205],
+      "room_ids": [25197, 25203, 25204, 25207, 25212, 29701, 135764, 135766, 150306]
+    },
+    {
+      "page_url": "https://libcal.utdallas.edu/spaces?gid=7112&lid=4255",
+      "slots_url": "https://libcal.utdallas.edu/spaces/availability/grid",
+      "slots_format": "libcal-grid",
+      "grid_naive_local": true,
+      "ignore_unlisted_grid_rooms": false,
+      "allow_known_room_toggles": true,
+      "ignored_room_ids": [25199, 25211],
+      "room_ids": [25196, 25198, 25206, 25209, 26722, 26723]
+    },
+    {
+      "page_url": "https://libcal.utdallas.edu/spaces?lid=16674&gid=35207",
+      "slots_url": "https://libcal.utdallas.edu/spaces/availability/grid",
+      "slots_format": "libcal-grid",
+      "grid_naive_local": true,
+      "ignore_unlisted_grid_rooms": false,
+      "allow_known_room_toggles": true,
+      "room_ids": [140582]
+    }
+  ]
+}
