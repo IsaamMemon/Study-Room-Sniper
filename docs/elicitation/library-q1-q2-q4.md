@@ -5,8 +5,8 @@
 | Conducted by | Lee Baillard (elicitation lead) |
 | Stakeholder role | McDermott Library reservations / systems staff |
 | Channel | Email |
-| Sent on | 2026-11-8 |
-| Source of permission update | Project team, December 9, 2026 |
+| Sent on | 2026-11-08 |
+| Reply received on | 2026-11-11 |
 | Questions | Q1, Q2, Q4 (P2 document, section 11) |
 | Requirements affected | FR-03, FR-04, QR-05, CON-02; assumptions A1, A2, A6; ADR-02; risks R1, R2 |
 
@@ -34,15 +34,21 @@
 
 ## Reply summary (de-identified)
 
-On December 9, 2026, the project team reported that McDermott Library permits read-only polling of the public room grid for this undergraduate project. The team uses the library's published opening hours and the project's shared limit of 20 requests per rolling minute. The first schedule covers finals through December 16. [Worker settings and live check](../availability-worker.md)
+Reply from library reservations staff, received 2026-11-11. Summarized in our own words; the raw reply and the sender's name are not stored in the repository.
+
+The library declined to support or approve the project. LibCal does have an API, but the library cannot grant access narrow enough for this app: any access that returns the availability data the app needs would also expose confidential information about existing bookings, which the library treats as a privacy and security risk.
 
 | Question | Answer in brief | Effect on requirements / design |
 | --- | --- | --- |
-| Q1 | Pending | Confirms or changes A1, FR-03, ADR-02 |
-| Q2 | The team reports permission for project polling. | Stay within the project's 20-request cap and honor upstream backoff (A2, QR-05). |
-| Q4 | Pending | Fixes the meaning of "bookable" (section 1.3); FR-04, A6 |
+| Q1 | LibCal has an API, but the library will not grant access to it, because the access needed would also expose confidential booking data. | The API route is closed. A1 cannot be met through a supported channel. R1 is realized for the API route; ADR-02 evidence must record this. |
+| Q2 | The library did not approve the project, so automated reading and alerting students are not approved. No request rate was offered. | A2 does not hold. R2 is realized. Following the R2 mitigation (pause reading if the library objects) and A1's fallback, the team should not read live library availability and should demonstrate against recorded sample data or the stub library system. Change request needed for FR-03, FR-04 and FR-05 (section 0.2). |
+| Q4 | Not answered, because the library declined the project as a whole. | Keep the interim definition: "bookable" means free (section 1.3). |
+
+The reply also supports CON-02 and QR-06: the library's concern is the privacy of booking data, which the design already avoids by never holding credentials or booking data.
 
 ## Follow-up
 
-- [ ] Update section 11 status for Q1 (with Arshan), Q2 and Q4
-- [ ] If the library sets a lower rate or refuses, raise a change request in section 0.2 (Alexander)
+- [ ] Update section 11: Q1 and Q2 answered (declined), Q4 unanswered (interim assumption kept)
+- [ ] Tell Arshan Khimani: R1 and R2 realized; spike S-01 should use recorded or replayed data, not live reads
+- [ ] Ask Alexander Eng to raise a change request in section 0.2 to move FR-03 to FR-05 onto recorded sample data or the stub
+- [ ] Update risk statuses for R1 and R2 in section 10.3 (with Isaam Memon)
