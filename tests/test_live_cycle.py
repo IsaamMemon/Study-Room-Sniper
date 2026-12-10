@@ -153,6 +153,7 @@ class LiveCycleTests(unittest.TestCase):
         self.add_watch()
         with redirect_stdout(StringIO()):
             offline = run_fixture_cycle(self.repo)
+        self.assertEqual(self.repo.health_summary()["active_rooms_count"], 17)
         first_source = self.make_scraper((self.room,), (self.slot,))
         second_source = self.make_scraper((self.other_room,), (self.other_slot,))
         reader = LiveAvailabilityReader(((first_source, 1), (second_source, 1)))
@@ -160,6 +161,7 @@ class LiveCycleTests(unittest.TestCase):
             initial = run_live_cycle(self.repo, reader)
         self.assertEqual(output.getvalue(), "")
         self.assertEqual(initial["alert_recipients"], 1)
+        self.assertEqual(self.repo.health_summary()["active_rooms_count"], 2)
         previous_success = self.repo.health_summary()["last_live_success_at"]
         previous_slots = self.rows("SELECT * FROM availability_slots ORDER BY id")
         revised_room = replace(self.room, name="Revised room name")
@@ -211,6 +213,66 @@ class LiveCycleTests(unittest.TestCase):
         self.assertEqual(len(second_source.confirmations), 1)
         self.assertIn(self.room.name, self.sink.messages[1].body)
         self.assertNotIn(self.other_room.name, self.sink.messages[1].body)
+
+    def test_readers_keep_a_complete_snapshot_while_a_new_cycle_commits(self):
+        later_slot = self.make_slot(self.room, time(14, 30), time(15))
+        first_source = self.make_scraper((self.room,), (self.slot, later_slot))
+        next_source = self.make_scraper((self.other_room,), (self.other_slot,))
+        first_reader = LiveAvailabilityReader(((first_source, 1),))
+        next_reader = LiveAvailabilityReader(((next_source, 1),))
+        for read, count_slots in (
+            (self.repo.list_latest_available_slots, lambda record: len(record["slots"])),
+            (self.repo.health_summary, lambda record: record["free_slots_count"]),
+        ):
+            with self.subTest(method=read.__name__):
+                run_live_cycle(self.repo, first_reader)
+                with closing(connect(self.repo.path)) as connection:
+                    connection.execute("PRAGMA journal_mode = WAL")
+                    committed = []
+
+                    def replace_snapshot_before_slots_are_read(statement):
+                        if "FROM availability_slots" in statement:
+                            connection.set_trace_callback(None)
+                            committed.append(run_live_cycle(self.repo, next_reader))
+
+                    connection.set_trace_callback(replace_snapshot_before_slots_are_read)
+                    reader_connections = iter((connection,))
+
+                    def use_reader_connection_once(path):
+                        return next(reader_connections, None) or connect(path)
+
+                    with patch("study_room_sniper.db.connect", side_effect=use_reader_connection_once):
+                        snapshot = read()
+
+                self.assertEqual(len(committed), 1)
+                self.assertEqual(count_slots(snapshot), 2)
+                slots = self.repo.list_latest_available_slots()["slots"]
+                self.assertEqual([slot["source_room_id"] for slot in slots], ["102"])
+
+    def test_complete_live_inventory_retires_missing_rooms_without_losing_claims(self):
+        self.add_watch()
+        original = self.make_scraper((self.room, self.other_room), (self.slot,))
+        first = run_live_cycle(self.repo, LiveAvailabilityReader(((original, 2),)))
+        self.assertEqual(first["watch_slot_items_claimed"], 1)
+        original_room_id = self.repo.list_rooms()[0]["id"]
+        reduced = self.make_scraper((self.other_room,), ())
+        reader = LiveAvailabilityReader(((reduced, 1),))
+        reduced.read_error = FetchError("Cannot load the revised catalogue")
+        with self.assertRaises(FetchError):
+            run_live_cycle(self.repo, reader)
+        self.assertEqual(self.repo.health_summary()["active_rooms_count"], 2)
+
+        reduced.read_error = None
+        run_live_cycle(self.repo, reader)
+        self.assertEqual([room["source_room_id"] for room in self.repo.list_rooms()], ["102"])
+        self.assertEqual(self.repo.health_summary()["active_rooms_count"], 1)
+        self.assertEqual(self.rows("SELECT id, active FROM rooms WHERE source_room_id = '101'"), [(original_room_id, 0)])
+        self.assertEqual(self.rows("SELECT room_id FROM alert_items"), [(original_room_id,)])
+
+        restored = run_live_cycle(self.repo, LiveAvailabilityReader(((original, 2),)))
+        self.assertEqual(restored["watch_slot_items_claimed"], 0)
+        self.assertEqual(self.repo.list_rooms()[0]["id"], original_room_id)
+        self.assertEqual(self.repo.health_summary()["active_rooms_count"], 2)
 
     def test_cancellation_during_confirmation_prevents_claim_and_dispatch(self):
         watch = self.add_watch()
@@ -582,3 +644,83 @@ class LiveCycleTests(unittest.TestCase):
         now_mono += 901.0
         reader.read((self.target,))
         self.assertEqual(get_calls, 4)
+
+    def test_known_room_toggle_retires_and_restores_database_room_without_cycle_failure(self):
+        self.add_watch(start="14:00", end="14:30", size=4)
+        s_local = datetime.combine(self.target, time(14, 0), CAMPUS_ZONE).replace(tzinfo=None)
+        e_local = datetime.combine(self.target, time(14, 30), CAMPUS_ZONE).replace(tzinfo=None)
+        s_str = s_local.strftime("%Y-%m-%d %H:%M:%S")
+        e_str = e_local.strftime("%Y-%m-%d %H:%M:%S")
+
+        published = [
+            (25197, "Bluebonnet (MC 3.618) (Capacity 6)", 6),
+            (25207, "Prickly Pear (MC 2.520) (Capacity 4)", 4),
+        ]
+
+        def render_html() -> bytes:
+            pushes = "".join(
+                f'resources.push({{eid:{eid},lid:3972,gid:6673,capacity:{cap},title:"{title}",url:"/space/{eid}"}});'
+                for eid, title, cap in published
+            )
+            return f"<script>var resources=[];{pushes}</script>".encode("utf-8")
+
+        def render_grid() -> bytes:
+            active_ids = {eid for eid, _, _ in published}
+            slots = []
+            for eid in (25197, 25207, 25205):
+                entry = {"itemId": eid, "start": s_str, "end": e_str}
+                if eid not in active_ids:
+                    entry["className"] = "s-lc-eq-checkout"
+                slots.append(entry)
+            return json.dumps({"slots": slots}).encode("utf-8")
+
+        cfg = LiveSourceConfig(
+            enabled=True,
+            library_approved=True,
+            page_url="https://libcal.utdallas.edu/spaces?lid=3972&gid=6673",
+            slots_url="https://libcal.utdallas.edu/spaces/availability/grid",
+            slots_format="libcal-grid",
+            expected_room_ids=(25197, 25207),
+            ignored_room_ids=(25205,),
+            grid_naive_local=True,
+            allow_known_room_toggles=True,
+        )
+        scraper = AvailabilityScraper(
+            cfg,
+            campus_tz=CAMPUS_ZONE,
+            transport=lambda *_: HttpResponse(200, {"Content-Type": "text/html"}, render_html()),
+            grid_transport=lambda *_: HttpResponse(200, {"Content-Type": "application/json"}, render_grid()),
+        )
+        reader = LiveAvailabilityReader(((scraper, 2),), room_cache_ttl_seconds=0.0)
+
+        # Cycle 1: 25197 and 25207 online -> 2 rooms read, 2 claims
+        c1 = run_live_cycle(self.repo, reader, sink=self.sink)
+        self.assertEqual(c1["rooms_read"], 2)
+        self.assertEqual(c1["watch_slot_items_claimed"], 2)
+        self.assertEqual(
+            self.rows("SELECT source_room_id, active FROM rooms ORDER BY source_room_id"),
+            [("25197", 1), ("25207", 1)],
+        )
+
+        # Cycle 2: 25207 taken offline -> cycle succeeds with 1 room, 25207 marked active=0
+        published[:] = [(25197, "Bluebonnet (MC 3.618) (Capacity 6)", 6)]
+        c2 = run_live_cycle(self.repo, reader, sink=self.sink)
+        self.assertEqual(c2["rooms_read"], 1)
+        self.assertEqual(
+            self.rows("SELECT source_room_id, active FROM rooms ORDER BY source_room_id"),
+            [("25197", 1), ("25207", 0)],
+        )
+
+        # Cycle 3: 25205 and 25207 both online -> cycle succeeds with 3 rooms, 1 new claim for 25205
+        published[:] = [
+            (25197, "Bluebonnet (MC 3.618) (Capacity 6)", 6),
+            (25205, "Monarch (MC 3.606) (Capacity 4)", 4),
+            (25207, "Prickly Pear (MC 2.520) (Capacity 4)", 4),
+        ]
+        c3 = run_live_cycle(self.repo, reader, sink=self.sink)
+        self.assertEqual(c3["rooms_read"], 3)
+        self.assertEqual(c3["watch_slot_items_claimed"], 1)
+        self.assertEqual(
+            self.rows("SELECT source_room_id, active FROM rooms ORDER BY source_room_id"),
+            [("25197", 1), ("25205", 1), ("25207", 1)],
+        )

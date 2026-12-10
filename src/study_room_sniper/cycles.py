@@ -123,6 +123,15 @@ def _save_snapshot(
         ).fetchone()
         room_ids[room["source_room_id"]] = int(stored[0])
 
+    # Historical alerts and snapshots still reference rooms omitted from the new catalogue.
+    active_rooms = conn.execute("SELECT id, source_room_id FROM rooms WHERE active = 1").fetchall()
+    conn.executemany(
+        """UPDATE rooms
+           SET active = 0, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+           WHERE id = ?""",
+        ((room["id"],) for room in active_rooms if room["source_room_id"] not in room_ids),
+    )
+
     conn.executemany(
         """INSERT INTO availability_slots (read_cycle_id, room_id, slot_start, slot_end, is_free)
            VALUES (?, ?, ?, ?, ?)""",

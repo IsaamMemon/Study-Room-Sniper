@@ -997,7 +997,15 @@ class AvailabilityScraper:
 
     def _validate_inventory(self, rooms: Sequence[Room]) -> None:
         expected = set(self._config.expected_room_ids)
-        if expected and {room.room_id for room in rooms} != expected:
+        if not expected:
+            return
+        observed = {room.room_id for room in rooms}
+        if self._config.allow_known_room_toggles:
+            known = expected | set(self._config.ignored_room_ids)
+            if not observed or not observed.issubset(known):
+                raise ValidationError("Room catalogue differs from the configured inventory")
+            return
+        if observed != expected:
             raise ValidationError("Room catalogue differs from the configured inventory")
 
     def _read_catalogue(
@@ -1079,6 +1087,14 @@ class AvailabilityScraper:
             form_body=form_body, min_capacity=min_capacity,
         )
         is_grid = form_body is not None
+        if is_grid and self._config.allow_known_room_toggles:
+            known_ids = set(self._config.expected_room_ids) | set(self._config.ignored_room_ids)
+            active_ids = {room.room_id for room in rooms}
+            effective_ignored_ids: tuple[int, ...] = tuple(sorted(known_ids - active_ids))
+        elif is_grid:
+            effective_ignored_ids = self._config.ignored_room_ids
+        else:
+            effective_ignored_ids = ()
         snapshot = parse_slots_json(
             data,
             rooms,
@@ -1087,7 +1103,7 @@ class AvailabilityScraper:
             default_tz=default_tz,
             grid_response=is_grid,
             ignore_unknown_rooms=self._config.ignore_unlisted_grid_rooms if is_grid else False,
-            ignored_room_ids=self._config.ignored_room_ids if is_grid else (),
+            ignored_room_ids=effective_ignored_ids,
         )
         if date_range is not None:
             first, last = date_range

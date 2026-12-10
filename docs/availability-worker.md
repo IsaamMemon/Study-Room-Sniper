@@ -8,13 +8,13 @@ If any catalogue or slot read fails validation, the reader discards the partial 
 
 Before enabling automated live reads, configure the approved catalogue URLs, room identifiers, date horizon, operating intervals, and request cap established with McDermott Library under [Q1, Q2, and Q4](elicitation/library-q1-q2-q4.md) (`CON-02`). Although `QR-05` establishes an upper bound of 20 library requests per rolling 60-second window across scheduled polls, retries, and confirmations, the configuration accepts any stricter rate specified by library staff (defaulting to `15` requests per rolling minute). Furthermore, opening windows must be declared as ordered, non-overlapping offset-aware intervals reflecting published building hours, finals schedules, and holiday closures. [Library building hours](https://library.utdallas.edu/about-the-library/contacts-hours-location/)
 
-Reconciliation against `libcal.utdallas.edu` (`GET /allspaces`) on December 9, 2026 identified **15 published rooms** across three public catalogue partitions:
+Reconciliation against `libcal.utdallas.edu` (`GET /allspaces`) on December 9, 2026 identified **16 published rooms** across three public catalogue partitions:
 
-- **Group Study Rooms (`lid=3972`, `gid=6673` — 8 active rooms):** `25197` Bluebonnet (MC 3.618, capacity 6), `25203` Longhorn (MC 3.444, capacity 4), `25204` Mockingbird (MC 3.620, capacity 6), `25212` Topaz (MC 3.236, capacity 4), `29701` Alamo (MC 3.442, capacity 4), `135764` Pinto (MC 3.614, capacity 2), `135766` Mesquite (MC 3.708, capacity 8), and `150306` Honeybee (MC 3.710, capacity 8).
+- **Group Study Rooms (`lid=3972`, `gid=6673` — 9 active rooms):** `25197` Bluebonnet (MC 3.618, capacity 6), `25203` Longhorn (MC 3.444, capacity 4), `25204` Mockingbird (MC 3.620, capacity 6), `25207` Prickly Pear (MC 2.520, capacity 4), `25212` Topaz (MC 3.236, capacity 4), `29701` Alamo (MC 3.442, capacity 4), `135764` Pinto (MC 3.614, capacity 2), `135766` Mesquite (MC 3.708, capacity 8), and `150306` Honeybee (MC 3.710, capacity 8).
 - **Smart Rooms (`lid=4255`, `gid=7112` — 6 active rooms):** `25196` Smart Austin Room (MC 3.232, capacity 10), `25198` Smart Chili Room (MC 3.701, capacity 4), `25206` Smart Pecan Room (MC 2.514, capacity 10), `25209` Smart Rio Grande Room (MC 3.706, capacity 10), `26722` Smart Jalapeño Room (MC 3.602, capacity 6), and `26723` Smart Armadillo Room (MC 2.512, capacity 10).
-- **Mindfulness (`lid=16674`, `gid=35207` — 1 active room):** `140582` Mindfulness (MC 2.518, capacity 2). *(Operators restricting polling strictly to the 14 P1 Group Study and Smart Room spaces may omit this third source entry.)*
+- **Mindfulness (`lid=16674`, `gid=35207` — 1 active room):** `140582` Mindfulness (MC 2.518, capacity 2). *(Operators restricting polling strictly to the 15 P1 Group Study and Smart Room spaces may omit this third source entry.)*
 
-Notably, whereas the public landing index enumerates 9 Group Study Rooms, 8 Smart Rooms, and 1 One Button Studio, the raw availability endpoint (`POST /spaces/availability/grid`) continues to emit slot records for four unpublished room identifiers whose `/space/<eid>` pages report `"This resource is temporarily unavailable."`: `25205` (Monarch) and `25207` (Prickly Pear) under Group Study Rooms, alongside `25199` (Purple Sage — One Button Studio, excluded by P1 scope) and `25211` (Smart Tejas Room) under Smart Rooms. Consequently, the configuration lists those four identifiers explicitly in `ignored_room_ids` while keeping `ignore_unlisted_grid_rooms` set to `false`; therefore, known offline rooms are filtered deterministically, whereas any unexpected room identifier or malformed slot entry still fails closed. [LibCal index](https://libcal.utdallas.edu/) · [All rooms](https://libcal.utdallas.edu/allspaces) · [Group calendar](https://libcal.utdallas.edu/spaces?gid=6673&lid=3972) · [Smart calendar](https://libcal.utdallas.edu/spaces?gid=7112&lid=4255) · [Mindfulness calendar](https://libcal.utdallas.edu/spaces?lid=16674&gid=35207)
+Notably, whereas the public landing index enumerates 9 Group Study Rooms, 8 Smart Rooms, and 1 One Button Studio, the raw availability endpoint (`POST /spaces/availability/grid`) continues to emit slot records for three unpublished room identifiers whose `/space/<eid>` pages report `"This resource is temporarily unavailable."`: `25205` (Monarch) under Group Study Rooms, alongside `25199` (Purple Sage — One Button Studio, excluded by P1 scope) and `25211` (Smart Tejas Room) under Smart Rooms. Furthermore, library staff periodically toggle individual spaces between published and temporarily unavailable states during operating hours (as observed when `25207` Prickly Pear transitioned back online on December 9, 2026). Consequently, the configuration lists known offline identifiers in `ignored_room_ids`, sets `allow_known_room_toggles` to `true`, and retains `ignore_unlisted_grid_rooms` as `false`; therefore, transitions within the declared `room_ids ∪ ignored_room_ids` inventory update room activation cleanly in SQLite (`rooms.active`), whereas an empty catalogue, malformed slot record, or unexpected room identifier outside that known scope still fails closed. [LibCal index](https://libcal.utdallas.edu/) · [All rooms](https://libcal.utdallas.edu/allspaces) · [Group calendar](https://libcal.utdallas.edu/spaces?gid=6673&lid=3972) · [Smart calendar](https://libcal.utdallas.edu/spaces?gid=7112&lid=4255) · [Mindfulness calendar](https://libcal.utdallas.edu/spaces?lid=16674&gid=35207)
 
 To configure a local worker run, copy `availability-config.example.json` to the untracked `availability-config.json` path and adjust `approval_reference`, `requests_per_minute`, and `open_windows`:
 
@@ -33,8 +33,9 @@ To configure a local worker run, copy `availability-config.example.json` to the 
       "slots_format": "libcal-grid",
       "grid_naive_local": true,
       "ignore_unlisted_grid_rooms": false,
-      "ignored_room_ids": [25205, 25207],
-      "room_ids": [25197, 25203, 25204, 25212, 29701, 135764, 135766, 150306]
+      "allow_known_room_toggles": true,
+      "ignored_room_ids": [25205],
+      "room_ids": [25197, 25203, 25204, 25207, 25212, 29701, 135764, 135766, 150306]
     }
   ]
 }
@@ -49,10 +50,20 @@ All outbound HTTP operations traverse a single `RollingRateLimiter` (`ADR-02`, `
 
 ## Execution and Health Monitoring
 
+Run these commands from the repository root after completing the [environment setup](../README.md#one-time-environment-setup).
+
+```powershell
+# Windows (PowerShell)
+.\.venv\Scripts\python -m flask --app run.py availability-worker --config availability-config.json --check
+.\.venv\Scripts\python -m flask --app run.py availability-worker --config availability-config.json --once --show-emails
+.\.venv\Scripts\python -m flask --app run.py availability-worker --config availability-config.json --show-emails
+```
+
 ```sh
-python -m flask --app run.py availability-worker --config availability-config.json --check
-python -m flask --app run.py availability-worker --config availability-config.json --once --show-emails
-python -m flask --app run.py availability-worker --config availability-config.json --show-emails
+# macOS / Linux
+.venv/bin/python -m flask --app run.py availability-worker --config availability-config.json --check
+.venv/bin/python -m flask --app run.py availability-worker --config availability-config.json --once --show-emails
+.venv/bin/python -m flask --app run.py availability-worker --config availability-config.json --show-emails
 ```
 
 First, `--check` validates schema, URL policy, room-list disjointness, and request-budget bounds without initiating network traffic. Second, `--once` executes a single read, match, and confirmation cycle within an active opening window. Third, omitting `--once` runs continuous paced polling against the shared `SRS_DATABASE`. Operators can inspect the resulting `ReadCycle` status—including the last complete read timestamp, active room inventory, upcoming free slot count, rolling one-hour read failures, and confirmation failures—at `/operator/health` without exposing student personal data (`UC-04`, `FR-14`, `QR-06`, `ADR-04`). Always isolate `fixture-cycle` runs in a separate database file (for example, `SRS_DATABASE=src/instance/fixture.sqlite`) so synthetic claims cannot suppress live watch notifications.

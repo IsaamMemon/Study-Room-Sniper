@@ -559,6 +559,7 @@ class LiveSourceConfig:
     grid_naive_local: bool = False
     ignore_unlisted_grid_rooms: bool = False
     ignored_room_ids: tuple[int, ...] = ()
+    allow_known_room_toggles: bool = False
 
     def __post_init__(self) -> None:
         _require_bool(self.enabled, "enabled")
@@ -581,6 +582,7 @@ class LiveSourceConfig:
             raise ValidationError("expected_room_ids must not contain duplicates")
         _require_bool(self.grid_naive_local, "grid_naive_local")
         _require_bool(self.ignore_unlisted_grid_rooms, "ignore_unlisted_grid_rooms")
+        _require_bool(self.allow_known_room_toggles, "allow_known_room_toggles")
         if not isinstance(self.ignored_room_ids, tuple):
             raise ValidationError("ignored_room_ids must be a tuple of positive room IDs")
         for room_id in self.ignored_room_ids:
@@ -593,11 +595,18 @@ class LiveSourceConfig:
                 raise ValidationError(
                     f"ignored_room_ids must be disjoint from expected_room_ids: {sorted(overlap)}"
                 )
+        if self.allow_known_room_toggles and not self.expected_room_ids:
+            raise ValidationError(
+                "allow_known_room_toggles requires non-empty expected_room_ids"
+            )
         if self.slots_format != "libcal-grid" and (
-            self.ignore_unlisted_grid_rooms or self.ignored_room_ids
+            self.ignore_unlisted_grid_rooms
+            or self.ignored_room_ids
+            or self.allow_known_room_toggles
         ):
             raise ValidationError(
-                "ignore_unlisted_grid_rooms and ignored_room_ids require slots_format='libcal-grid'"
+                "ignore_unlisted_grid_rooms, ignored_room_ids, and allow_known_room_toggles "
+                "require slots_format='libcal-grid'"
             )
         _require_strict_int(
             self.max_requests_per_minute,

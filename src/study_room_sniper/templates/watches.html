@@ -15,32 +15,39 @@
 <div class="watch-list">
   {% for watch in watches %}
   {% set watch_id = _value(watch, 'id') %}
+  {% set w = format_watch(watch) %}
   {% set matches = (alerts_by_watch.get(watch_id) or alerts_by_watch.get(watch_id|int)) if alerts_by_watch is defined and watch_id is not none else None %}
-  <div class="watch-entry">
+  <div class="watch-entry{% if matches %} has-matches{% endif %}">
     <article class="watch-card">
       <div>
-        <h2>{{ _value(watch, 'target_date') }} · {{ _value(watch, 'start_time') }}–{{ _value(watch, 'end_time') }}</h2>
-        <p>Minimum group size: {{ _value(watch, 'min_group_size') }}</p>
-        <p>Status: <span class="status">{{ _value(watch, 'status', 'Active')|capitalize }}</span></p>
+        <h2>{{ w.heading }}</h2>
+        <p class="watch-meta">
+          <span>Minimum group size: <strong>{{ w.min_group_size }}</strong></span>
+          {% if w.duration_label %}<span> · Window: {{ w.duration_label }}</span>{% endif %}
+        </p>
+        <p class="watch-status-line">Status: <span class="badge status {{ w.status_class }}">{{ w.status_label }}</span></p>
       </div>
-      {% if _value(watch, 'status', '')|lower == 'active' %}
-      <a class="text-action" href="{{ url_for('web.cancel_watch', watch_id=watch_id) }}">Cancel</a>
+      {% if w.status_key == 'active' %}
+      <a class="secondary-button button-small" href="{{ url_for('web.cancel_watch', watch_id=watch_id) }}">Cancel</a>
       {% endif %}
     </article>
     {% if matches %}
     <section class="watch-matches" aria-label="Matched room openings">
       <div class="watch-matches-header">
         <span class="badge badge-match">{{ matches|length }} matched opening{% if matches|length != 1 %}s{% endif %}</span>
-        <span class="match-note">Complete any reservation directly on LibCal.</span>
+        <span class="match-note">Confirmed against LibCal · Complete any reservation directly on LibCal.</span>
       </div>
       <ul class="match-list">
         {% for match in matches %}
         <li class="match-item">
           <div>
-            <strong>{{ match.room_name }}</strong>
-            {% if match.capacity %}<span class="badge badge-capacity">{{ match.capacity }} seats</span>{% endif %}
+            <div class="slot-title">
+              <strong>{{ match.room_name }}</strong>
+              {% if match.category_label %}<span class="badge badge-category-{{ match.category_key }}">{{ match.category_label }}</span>{% endif %}
+              {% if match.capacity %}<span class="badge badge-capacity">{{ match.capacity }} seats</span>{% endif %}
+            </div>
             <div class="slot-time">
-              {{ match.local_date }} · {{ match.local_start }}–{{ match.local_end }} {{ match.tz_label }}
+              {{ match.local_date }}{% if match.weekday_label %} ({{ match.weekday_label }}){% endif %} · {{ match.local_start }}–{{ match.local_end }} {{ match.tz_label }}{% if match.duration_label %} · {{ match.duration_label }}{% endif %}
             </div>
           </div>
           {% if match.booking_url %}

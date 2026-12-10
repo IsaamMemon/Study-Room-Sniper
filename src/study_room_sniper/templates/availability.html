@@ -6,7 +6,7 @@
     <h1>Room availability</h1>
     <p>Read-only view of the latest completed availability snapshot in Dallas time (America/Chicago).</p>
   </div>
-  <a class="button" href="{{ url_for('web.new_watch', target_date=filter_date, min_group_size=filter_group_size) }}">New watch</a>
+  <a class="button" href="{{ url_for('web.new_watch', target_date=filter_date, min_group_size=watch_group_size) }}">New watch</a>
 </div>
 
 <section class="snapshot-summary" aria-label="Latest snapshot status">
@@ -20,15 +20,37 @@
       {% endif %}
     </div>
     {% if checked_at %}
-    <span class="badge {% if is_live %}badge-live{% else %}badge-fixture{% endif %}">
-      {% if is_live %}Live LibCal{% else %}Fixture{% endif %}
-    </span>
+    <div class="snapshot-badges">
+      <span class="badge {% if is_live %}badge-live{% else %}badge-fixture{% endif %}">
+        {% if is_live %}Live LibCal{% else %}Fixture{% endif %}
+      </span>
+      <span class="badge badge-neutral">{{ slots|length }} free slot{% if slots|length != 1 %}s{% endif %} across {{ open_rooms_count }} room{% if open_rooms_count != 1 %}s{% endif %}</span>
+    </div>
     {% endif %}
   </div>
+  {% if checked_at and covered_dates %}
+  <p class="snapshot-coverage">
+    Dates with open intervals in snapshot:
+    {% if covered_dates|length == 1 %}
+    <strong>{{ covered_dates[0] }}</strong>
+    {% else %}
+    <strong>{{ covered_dates[0] }}</strong> through <strong>{{ covered_dates[-1] }}</strong> ({{ covered_dates|length }} dates)
+    {% endif %}
+  </p>
+  {% endif %}
 </section>
 
 <section class="filter-panel" aria-labelledby="filter-heading">
   <h2 id="filter-heading">Filter open slots</h2>
+  {% if quick_dates %}
+  <div class="date-chips" role="navigation" aria-label="Quick date filters">
+    {% for chip in quick_dates %}
+    <a class="date-chip{% if chip.active %} is-active{% endif %}"
+       {% if chip.active %}aria-current="true"{% endif %}
+       href="{{ url_for('web.availability', target_date=chip.value or None, min_group_size=chip_group_size, category=chip_category) }}">{{ chip.label }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
   <form method="get" action="{{ url_for('web.availability') }}" class="filter-form">
     <div class="filter-field">
       <label for="avail_target_date">Date</label>
@@ -36,7 +58,15 @@
     </div>
     <div class="filter-field">
       <label for="avail_min_group_size">Minimum group size</label>
-      <input id="avail_min_group_size" name="min_group_size" type="number" min="1" step="1" value="{{ filter_group_size }}">
+      <input id="avail_min_group_size" name="min_group_size" type="number" min="1" max="{{ max_capacity }}" step="1" value="{{ filter_group_size }}">
+    </div>
+    <div class="filter-field">
+      <label for="avail_category">Room category</label>
+      <select id="avail_category" name="category">
+        {% for cat_key, cat_label in category_options.items() %}
+        <option value="{{ cat_key }}"{% if filter_category == cat_key %} selected{% endif %}>{{ cat_label }}</option>
+        {% endfor %}
+      </select>
     </div>
     <div class="filter-actions">
       <button type="submit">Apply filter</button>
@@ -54,10 +84,11 @@
       <div class="slot-info">
         <div class="slot-title">
           <strong>{{ slot.room_name }}</strong>
+          {% if slot.category_label %}<span class="badge badge-category-{{ slot.category_key }}">{{ slot.category_label }}</span>{% endif %}
           {% if slot.capacity %}<span class="badge badge-capacity">{{ slot.capacity }} seats</span>{% endif %}
         </div>
         <div class="slot-time">
-          {{ slot.local_date }} · {{ slot.local_start }}–{{ slot.local_end }} {{ slot.tz_label }}
+          {{ slot.local_date }}{% if slot.weekday_label %} ({{ slot.weekday_label }}){% endif %} · {{ slot.local_start }}–{{ slot.local_end }} {{ slot.tz_label }}{% if slot.duration_label %} · {{ slot.duration_label }}{% endif %}
         </div>
       </div>
       <div class="slot-actions">
@@ -65,7 +96,7 @@
         <a class="button button-small" href="{{ slot.booking_url }}" target="_blank" rel="noopener noreferrer">Book on LibCal</a>
         {% endif %}
         {% if slot.local_date and slot.start_time_24 and slot.end_time_24 %}
-        <a class="secondary-action" href="{{ url_for('web.new_watch', target_date=slot.local_date, start_time=slot.start_time_24, end_time=slot.end_time_24, min_group_size=filter_group_size) }}">Watch this window</a>
+        <a class="secondary-action" href="{{ url_for('web.new_watch', target_date=slot.local_date, start_time=slot.start_time_24, end_time=slot.end_time_24, min_group_size=watch_group_size) }}">Watch this window</a>
         {% endif %}
       </div>
     </article>
@@ -75,12 +106,12 @@
   <div class="empty-state">
     <p>
       {% if checked_at %}
-      No upcoming free slots match your current filter.
+      The latest snapshot lists no free slots for these filters. {% if filter_date %}It may not cover the selected date.{% endif %}
       {% else %}
       No availability snapshot has been recorded yet. Create a watch to be notified when rooms open.
       {% endif %}
     </p>
-    <a class="button" href="{{ url_for('web.new_watch', target_date=filter_date, min_group_size=filter_group_size) }}">Create a watch</a>
+    <a class="button" href="{{ url_for('web.new_watch', target_date=filter_date, min_group_size=watch_group_size) }}">Create a watch</a>
   </div>
   {% endif %}
 </section>
@@ -95,9 +126,12 @@
         <strong>{{ room.name }}</strong>
         {% if room.capacity %}<span class="badge badge-capacity">{{ room.capacity }} seats</span>{% endif %}
       </div>
-      {% if room.booking_url %}
-      <a class="text-action" href="{{ room.booking_url }}" target="_blank" rel="noopener noreferrer">View on LibCal</a>
-      {% endif %}
+      <div class="room-card-meta">
+        {% if room.category_label %}<span class="badge badge-category-{{ room.category_key }}">{{ room.category_label }}</span>{% endif %}
+        {% if room.booking_url %}
+        <a class="text-action" href="{{ room.booking_url }}" target="_blank" rel="noopener noreferrer">View on LibCal</a>
+        {% endif %}
+      </div>
     </article>
     {% endfor %}
   </div>

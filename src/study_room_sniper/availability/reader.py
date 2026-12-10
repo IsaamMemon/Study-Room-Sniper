@@ -102,7 +102,14 @@ class LiveAvailabilityReader:
                     snapshot, _ = scraper.poll_live(target_dates=target_dates, rooms=cached_rooms)
                 else:
                     snapshot, _ = scraper.poll_live(target_dates=target_dates)
-                if len(snapshot.rooms) != expected:
+                cfg = getattr(scraper, "config", None)
+                if getattr(cfg, "allow_known_room_toggles", False):
+                    max_known = len(getattr(cfg, "expected_room_ids", ())) + len(
+                        getattr(cfg, "ignored_room_ids", ())
+                    )
+                    if not (1 <= len(snapshot.rooms) <= max(expected, max_known)):
+                        raise ValidationError("Live inventory count differs from the configured scope")
+                elif len(snapshot.rooms) != expected:
                     raise ValidationError("Live inventory count differs from the configured scope")
                 room_ids = {room.room_id for room in snapshot.rooms}
                 if seen_rooms.intersection(room_ids):

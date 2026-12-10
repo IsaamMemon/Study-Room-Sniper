@@ -273,7 +273,8 @@ class Repository:
         min_capacity: int = 1,
     ) -> dict[str, object]:
         """Return upcoming free slots in active rooms from the latest succeeded cycle."""
-        with closing(connect(self.path)) as conn:
+        # A live commit can prune the previous slot rows between these queries.
+        with transaction(self.path, immediate=False) as conn:
             succeeded_cycles = conn.execute(
                 """SELECT rc.id, rc.completed_at,
                           CASE WHEN lrc.read_cycle_id IS NOT NULL THEN 1 ELSE 0 END AS is_live
@@ -385,7 +386,7 @@ class Repository:
 
     def health_summary(self) -> dict[str, object]:
         """Return minimal read-cycle health for the prototype operator page."""
-        with closing(connect(self.path)) as conn:
+        with transaction(self.path, immediate=False) as conn:
             succeeded_rows = conn.execute(
                 """SELECT rc.id, rc.completed_at,
                           CASE WHEN lrc.read_cycle_id IS NOT NULL THEN 1 ELSE 0 END AS is_live
@@ -426,20 +427,14 @@ class Repository:
                 slot_rows = []
             recent = conn.execute(
                 """SELECT
-                     SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END),
-                     COUNT(*)
-                   FROM read_cycles
-                   WHERE started_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')"""
-            ).fetchone()
-            live = conn.execute(
-                """SELECT
-                     SUM(CASE WHEN cycles.status = 'failed'
-                          AND cycles.completed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')
-                          THEN 1 ELSE 0 END),
-                     SUM(CASE WHEN cycles.completed_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-1 hour')
-                          THEN live.confirmation_failures ELSE 0 END)
-                   FROM live_read_cycles live
-                   JOIN read_cycles cycles ON cycles.id = live.read_cycle_id"""
+                     SUM(cycles.status = 'failed') AS failed_cycles,
+                     COUNT(*) AS total_cycles,
+                     SUM(cycles.status = 'failed' AND live.read_cycle_id IS NOT NULL) AS live_failures,
+                     SUM(live.confirmation_failures) AS confirmation_failures
+                   FROM read_cycles cycles
+                   LEFT JOIN live_read_cycles live ON live.read_cycle_id = cycles.id
+                   WHERE julianday(COALESCE(cycles.completed_at, cycles.started_at))
+                       >= julianday('now', '-1 hour')"""
             ).fetchone()
             failed_rows = conn.execute(
                 """SELECT rc.id, rc.error_code,
@@ -469,13 +464,13 @@ class Repository:
             "latest_snapshot_at": latest_cycle["completed_at"] if latest_cycle is not None else None,
             "active_rooms_count": active_rooms_count,
             "free_slots_count": free_slots_count,
-            "failed_last_hour": int(recent[0] or 0),
-            "total_cycles_last_hour": int(recent[1] or 0),
+            "failed_last_hour": int(recent["failed_cycles"] or 0),
+            "total_cycles_last_hour": int(recent["total_cycles"]),
             "last_live_success_at": (
                 last_live_success_row["completed_at"] if last_live_success_row is not None else None
             ),
-            "live_failures_last_hour": int(live[0] or 0),
-            "confirmation_failures_last_hour": int(live[1] or 0),
+            "live_failures_last_hour": int(recent["live_failures"] or 0),
+            "confirmation_failures_last_hour": int(recent["confirmation_failures"] or 0),
             "last_error_code": last_error_row["error_code"] if last_error_row is not None else None,
             "last_live_error_code": (
                 last_live_error_row["error_code"] if last_live_error_row is not None else None

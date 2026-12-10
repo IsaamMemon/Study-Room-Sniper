@@ -43,8 +43,9 @@
       "slots_format": "libcal-grid",
       "grid_naive_local": true,
       "ignore_unlisted_grid_rooms": false,
-      "ignored_room_ids": [25205, 25207],
-      "room_ids": [25197, 25203, 25204, 25212, 29701, 135764, 135766, 150306]
+      "allow_known_room_toggles": true,
+      "ignored_room_ids": [25205],
+      "room_ids": [25197, 25203, 25204, 25207, 25212, 29701, 135764, 135766, 150306]
     },
     {
       "page_url": "https://libcal.utdallas.edu/spaces?gid=7112&lid=4255",
@@ -52,6 +53,7 @@
       "slots_format": "libcal-grid",
       "grid_naive_local": true,
       "ignore_unlisted_grid_rooms": false,
+      "allow_known_room_toggles": true,
       "ignored_room_ids": [25199, 25211],
       "room_ids": [25196, 25198, 25206, 25209, 26722, 26723]
     },
@@ -61,6 +63,7 @@
       "slots_format": "libcal-grid",
       "grid_naive_local": true,
       "ignore_unlisted_grid_rooms": false,
+      "allow_known_room_toggles": true,
       "room_ids": [140582]
     }
   ]

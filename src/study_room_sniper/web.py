@@ -30,7 +30,17 @@ from .campus_time import CAMPUS_ZONE, as_utc
 from .db import ActiveWatchLimitReached
 
 SQLITE_MAX_INT = (1 << 63) - 1
+DEFAULT_MAX_CAPACITY = 10
 _ROOM_BOOKING_URL = re.compile(r"https://libcal\.utdallas\.edu/space/[0-9]+")
+_TRAILING_CAPACITY_RE = re.compile(r"\s*\(Capacity\s+[0-9]+\)\s*$", re.IGNORECASE)
+_SMART_ROOM_IDS = frozenset({"25196", "25198", "25206", "25209", "26722", "26723", "25211"})
+_MINDFULNESS_ROOM_IDS = frozenset({"140582"})
+_VALID_CATEGORIES: dict[str, str] = {
+    "all": "All room types",
+    "group": "Group Study",
+    "smart": "Smart Room",
+    "mindfulness": "Mindfulness",
+}
 
 
 class WatchLimitReached(Exception):
@@ -91,7 +101,13 @@ def _csrf_token() -> str:
 def _verify_csrf() -> None:
     supplied = request.form.get("csrf_token", "")
     expected = session.get("csrf_token", "")
-    if not supplied or not expected or not secrets.compare_digest(supplied, expected):
+    if (
+        not supplied
+        or not supplied.isascii()
+        or not isinstance(expected, str)
+        or not expected.isascii()
+        or not secrets.compare_digest(supplied, expected)
+    ):
         abort(400, description="Invalid form token. Reload the page and try again.")
 
 
@@ -164,6 +180,89 @@ def _format_local_time(dt: datetime) -> str:
     return f"{dt.hour % 12 or 12}:{dt.minute:02d} {dt.strftime('%p')}"
 
 
+def _clean_room_display_name(raw_name: Any) -> str:
+    """Strip redundant trailing '(Capacity N)' suffixes already shown as seat badges."""
+    name = str(raw_name or "").strip() or "Study room"
+    cleaned = _TRAILING_CAPACITY_RE.sub("", name).strip()
+    return cleaned or name
+
+
+def _classify_room_category(name: str, source_room_id: Any = None) -> tuple[str, str]:
+    """Return (category_key, category_label) for a McDermott study space."""
+    srid = str(source_room_id or "").strip()
+    lowered = name.lower()
+    if srid in _MINDFULNESS_ROOM_IDS or "mindfulness" in lowered:
+        return "mindfulness", "Mindfulness"
+    if srid in _SMART_ROOM_IDS or lowered.startswith("smart ") or " smart " in lowered:
+        return "smart", "Smart Room"
+    return "group", "Group Study"
+
+
+def _format_duration_label(start_local: datetime | None, end_local: datetime | None) -> str:
+    if start_local is None or end_local is None or end_local <= start_local:
+        return ""
+    minutes = int(round((end_local - start_local).total_seconds() / 60))
+    if minutes <= 0:
+        return ""
+    if minutes == 60:
+        return "1 hr"
+    if minutes > 60 and minutes % 60 == 0:
+        return f"{minutes // 60} hrs"
+    if minutes > 60:
+        return f"{minutes // 60} hr {minutes % 60} min"
+    return f"{minutes} min"
+
+
+def _format_watch_view(watch: Any) -> dict[str, Any]:
+    """Format a watch record with consistent Central Time 12-hour and 24-hour labels."""
+    target_raw = str(_value(watch, "target_date", "") or "")
+    start_raw = str(_value(watch, "start_time", "") or "")
+    end_raw = str(_value(watch, "end_time", "") or "")
+    status_raw = str(_value(watch, "status", "Active") or "Active").strip()
+    status_key = status_raw.lower() or "active"
+    status_label = status_key.capitalize()
+    if status_key == "active":
+        status_class = "status-active"
+    elif status_key == "cancelled":
+        status_class = "status-cancelled"
+    elif status_key == "expired":
+        status_class = "status-expired"
+    else:
+        status_class = "badge-fixture"
+
+    parsed_date = _parse_iso_date(target_raw)
+    parsed_start = _parse_hhmm_time(start_raw)
+    parsed_end = _parse_hhmm_time(end_raw)
+    if parsed_date is not None and parsed_start is not None and parsed_end is not None:
+        start_dt = datetime.combine(parsed_date, parsed_start, CAMPUS_ZONE)
+        end_dt = datetime.combine(parsed_date, parsed_end, CAMPUS_ZONE)
+        tz_label = start_dt.tzname() or "CT"
+        weekday = parsed_date.strftime("%a")
+        start_24 = parsed_start.strftime("%H:%M")
+        end_24 = parsed_end.strftime("%H:%M")
+        window_12h = f"{_format_local_time(start_dt)}–{_format_local_time(end_dt)} {tz_label}"
+        heading = f"{parsed_date.isoformat()} ({weekday}) · {window_12h} ({start_24}–{end_24})"
+        summary = (
+            f"{parsed_date.isoformat()} ({weekday}), {window_12h} "
+            f"({start_24} to {end_24})"
+        )
+        duration_label = _format_duration_label(start_dt, end_dt)
+    else:
+        heading = f"{target_raw} · {start_raw}–{end_raw}"
+        summary = f"{target_raw}, {start_raw} to {end_raw}"
+        duration_label = ""
+
+    return {
+        "heading": heading,
+        "summary": summary,
+        "duration_label": duration_label,
+        "min_group_size": _value(watch, "min_group_size"),
+        "status_key": status_key,
+        "status_label": status_label,
+        "status_class": status_class,
+    }
+
+
 def _format_campus_timestamp(value: Any) -> str | None:
     if not value:
         return None
@@ -211,7 +310,15 @@ def _normalize_slot(item: Mapping[str, Any] | Any) -> dict[str, Any]:
     if not tz_label:
         tz_label = (start_local.tzname() if start_local is not None else None) or "CT"
 
+    weekday_label = ""
+    parsed_local_date = _parse_iso_date(local_date) if isinstance(local_date, str) else None
+    if parsed_local_date is not None:
+        weekday_label = parsed_local_date.strftime("%a")
+
     source_room_id = _value(item, "source_room_id") or _value(item, "room_source_id")
+    raw_room_name = _value(item, "room_name") or _value(item, "name") or "Study room"
+    clean_name = _clean_room_display_name(raw_room_name)
+    category_key, category_label = _classify_room_category(clean_name, source_room_id)
     booking_url = _safe_booking_url(
         _value(item, "booking_url") or _value(item, "room_booking_url"),
         source_room_id,
@@ -219,15 +326,20 @@ def _normalize_slot(item: Mapping[str, Any] | Any) -> dict[str, Any]:
     emitted_at = _value(item, "emitted_at") or _value(item, "created_at")
 
     return {
-        "room_name": _value(item, "room_name") or _value(item, "name") or "Study room",
+        "room_name": clean_name,
+        "raw_room_name": str(raw_room_name),
+        "category_key": category_key,
+        "category_label": category_label,
         "capacity": _value(item, "capacity") or _value(item, "room_capacity"),
         "source_room_id": source_room_id,
         "booking_url": booking_url,
         "slot_start": slot_start,
         "slot_end": slot_end,
         "local_date": local_date or "",
+        "weekday_label": weekday_label,
         "local_start": local_start or str(slot_start or ""),
         "local_end": local_end or str(slot_end or ""),
+        "duration_label": _format_duration_label(start_local, end_local),
         "start_time_24": start_time_24 or "",
         "end_time_24": end_time_24 or "",
         "building_zone": building_zone,
@@ -246,10 +358,16 @@ def _repo_list_rooms(repo: Any) -> list[dict[str, Any]]:
     rooms: list[dict[str, Any]] = []
     for room in fn() or ():
         source_room_id = _value(room, "source_room_id")
+        raw_name = _value(room, "name") or "Study room"
+        clean_name = _clean_room_display_name(raw_name)
+        category_key, category_label = _classify_room_category(clean_name, source_room_id)
         rooms.append({
             "id": _value(room, "id"),
             "source_room_id": source_room_id,
-            "name": _value(room, "name") or "Study room",
+            "name": clean_name,
+            "raw_name": str(raw_name),
+            "category_key": category_key,
+            "category_label": category_label,
             "capacity": _value(room, "capacity"),
             "active": _value(room, "active", 1),
             "booking_url": _safe_booking_url(_value(room, "booking_url"), source_room_id),
@@ -325,7 +443,7 @@ def _watch_form_context(
         rooms = _repo_list_rooms(repo)
     capacities = sorted({int(r["capacity"]) for r in rooms if r.get("capacity") is not None})
     if max_capacity is None:
-        max_capacity = max(capacities, default=10)
+        max_capacity = max(capacities, default=DEFAULT_MAX_CAPACITY)
 
     active_watches_count = 0
     student_id = getattr(g, "student_id", None)
@@ -419,6 +537,7 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
             "current_netid": session.get("student_netid"),
             "demo_role": session.get("demo_role"),
             "_value": _value,
+            "format_watch": _format_watch_view,
         }
 
     @bp.get("/")
@@ -481,6 +600,11 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
     def availability() -> Any:
         repo = _get_repository()
         today = datetime.now(CAMPUS_ZONE).date()
+        rooms = _repo_list_rooms(repo)
+        max_capacity = max(
+            (int(room["capacity"]) for room in rooms if room.get("capacity") is not None),
+            default=DEFAULT_MAX_CAPACITY,
+        )
 
         raw_date = request.args.get("target_date")
         filter_date = ""
@@ -497,24 +621,91 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
             parsed_size = _parse_group_size(raw_size)
             if parsed_size is not None:
                 filter_group_size = parsed_size
+                if parsed_size > max_capacity:
+                    flash(f"The largest listed room seats {max_capacity}. Choose a smaller group size.", "error")
             else:
                 flash("Minimum group size must be a positive whole number.", "error")
 
-        rooms = _repo_list_rooms(repo)
+        raw_category = request.args.get("category")
+        filter_category = "all"
+        if raw_category is not None and raw_category.strip():
+            candidate_cat = raw_category.strip().lower()
+            if candidate_cat in _VALID_CATEGORIES:
+                filter_category = candidate_cat
+            else:
+                flash("Ignored invalid room category filter.", "error")
+
         snapshot = _repo_list_latest_available_slots(
             repo,
             target_date=filter_date or None,
             min_capacity=filter_group_size,
         )
+        all_snapshot = (
+            snapshot
+            if (not filter_date and filter_group_size == 1)
+            else _repo_list_latest_available_slots(repo, target_date=None, min_capacity=1)
+        )
+        covered_dates = sorted({
+            slot["local_date"]
+            for slot in all_snapshot["slots"]
+            if slot.get("local_date")
+        })
+        filtered_slots = (
+            snapshot["slots"]
+            if filter_category == "all"
+            else [s for s in snapshot["slots"] if s.get("category_key") == filter_category]
+        )
+        open_rooms_count = len({
+            str(slot.get("source_room_id") or slot.get("room_name"))
+            for slot in filtered_slots
+        })
+        watch_group_size = filter_group_size if filter_group_size <= max_capacity else None
+        chip_group_size = (
+            watch_group_size if (watch_group_size is not None and watch_group_size > 1) else None
+        )
+        chip_category = filter_category if filter_category != "all" else None
+
+        quick_dates: list[dict[str, Any]] = [
+            {
+                "value": "",
+                "label": "All dates",
+                "active": filter_date == "",
+            }
+        ]
+        for offset in range(8):
+            day = today + timedelta(days=offset)
+            iso = day.isoformat()
+            if offset == 0:
+                label = f"Today ({day.strftime('%b')} {day.day})"
+            elif offset == 1:
+                label = f"Tomorrow ({day.strftime('%b')} {day.day})"
+            else:
+                label = f"{day.strftime('%a, %b')} {day.day}"
+            quick_dates.append({
+                "value": iso,
+                "label": label,
+                "active": filter_date == iso,
+                "has_openings": iso in covered_dates,
+            })
+
         return render_template(
             "availability.html",
             rooms=rooms,
-            slots=snapshot["slots"],
+            slots=filtered_slots,
+            open_rooms_count=open_rooms_count,
+            covered_dates=covered_dates,
             checked_at=snapshot["checked_at"],
             checked_at_display=snapshot["checked_at_display"],
             is_live=snapshot["is_live"],
             filter_date=filter_date,
             filter_group_size=filter_group_size,
+            filter_category=filter_category,
+            category_options=_VALID_CATEGORIES,
+            quick_dates=quick_dates,
+            chip_group_size=chip_group_size,
+            chip_category=chip_category,
+            watch_group_size=watch_group_size,
+            max_capacity=max_capacity,
             min_date=today.isoformat(),
             max_date=(today + timedelta(days=7)).isoformat(),
         )
@@ -525,47 +716,49 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
         repo = _get_repository()
         now = datetime.now(CAMPUS_ZONE)
         today = now.date()
+        rooms = _repo_list_rooms(repo)
+        max_capacity = max(
+            (int(room["capacity"]) for room in rooms if room.get("capacity") is not None),
+            default=DEFAULT_MAX_CAPACITY,
+        )
         if request.method == "POST":
             _verify_csrf()
+            action = request.form.get("action", "save")
+            if action not in {"save", "preview"}:
+                abort(400)
             values = {
                 "target_date": request.form.get("target_date", "").strip(),
                 "start_time": request.form.get("start_time", "").strip(),
                 "end_time": request.form.get("end_time", "").strip(),
                 "min_group_size": request.form.get("min_group_size", "1").strip(),
             }
-            errors: list[str] = []
+            errors: dict[str, str] = {}
             target = _parse_iso_date(values["target_date"])
             if target is None:
-                errors.append("Enter a valid date.")
+                errors["target_date"] = "Enter a valid date."
             elif target < today or target > today + timedelta(days=7):
-                errors.append("Choose a date from today through the next seven days.")
+                errors["target_date"] = "Choose a date from today through the next seven days."
 
             start = _parse_hhmm_time(values["start_time"])
             end = _parse_hhmm_time(values["end_time"])
-            if start is None or end is None:
-                errors.append("Enter valid start and end times (HH:MM).")
-            elif (start.hour, start.minute) >= (end.hour, end.minute):
-                errors.append("End time must be later than start time on the same date.")
+            if start is None:
+                errors["start_time"] = "Enter a valid start time (HH:MM)."
+            if end is None:
+                errors["end_time"] = "Enter a valid end time (HH:MM)."
+            elif start is not None and start >= end:
+                errors["end_time"] = "End time must be later than start time on the same date."
             elif target == today and datetime.combine(target, end, CAMPUS_ZONE) <= now:
-                errors.append("End time must be in the future for today.")
+                errors["end_time"] = "End time must be in the future for today."
 
-            rooms = _repo_list_rooms(repo)
-            max_capacity = max(
-                (int(r["capacity"]) for r in rooms if r.get("capacity") is not None),
-                default=10,
-            )
             group_size = _parse_group_size(values["min_group_size"])
             if group_size is None or group_size > max_capacity:
-                errors.append(
-                    f"Group size must be a positive whole number up to {max_capacity}."
-                )
+                errors["min_group_size"] = f"Group size must be a positive whole number up to {max_capacity}."
 
-            if errors:
-                for message in errors:
-                    flash(message, "error")
+            if errors or action == "preview":
                 return (
                     render_template(
                         "watch_form.html",
+                        field_errors=errors,
                         **_watch_form_context(
                             repo,
                             values,
@@ -574,7 +767,7 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
                             max_capacity=max_capacity,
                         ),
                     ),
-                    400,
+                    400 if errors else 200,
                 )
 
             try:
@@ -638,14 +831,16 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
         raw_size = request.args.get("min_group_size")
         if raw_size is not None and raw_size.strip():
             parsed_size = _parse_group_size(raw_size)
-            if parsed_size is not None:
+            if parsed_size is not None and parsed_size <= max_capacity:
                 values["min_group_size"] = str(parsed_size)
+            elif parsed_size is not None:
+                flash(f"The largest listed room seats {max_capacity}. Choose a smaller group size.", "error")
             else:
                 flash("Ignored invalid group size prefill.", "info")
 
         return render_template(
             "watch_form.html",
-            **_watch_form_context(repo, values, today),
+            **_watch_form_context(repo, values, today, rooms=rooms, max_capacity=max_capacity),
         )
 
     @bp.route("/watches/<int:watch_id>/cancel", methods=["GET", "POST"])

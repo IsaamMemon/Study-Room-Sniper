@@ -12,8 +12,9 @@
     <a class="brand" href="{{ url_for('web.index') }}">Study Room Sniper</a>
     {% if current_netid %}
     <nav aria-label="Main navigation">
-      <a href="{{ url_for('web.my_watches') }}">My watches</a>
-      <a href="{{ url_for('web.availability') }}">Room availability</a>
+      <a{% if request.endpoint in ('web.my_watches', 'web.new_watch', 'web.cancel_watch') %} class="nav-link is-active" aria-current="page"{% else %} class="nav-link"{% endif %} href="{{ url_for('web.my_watches') }}">My watches</a>
+      <a{% if request.endpoint == 'web.availability' %} class="nav-link is-active" aria-current="page"{% else %} class="nav-link"{% endif %} href="{{ url_for('web.availability') }}">Room availability</a>
+      <span class="nav-user" aria-label="Signed-in profile">{{ current_netid }}</span>
       <form method="post" action="{{ url_for('web.demo_sign_out') }}" class="inline-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="link-button" type="submit">Sign out</button>
@@ -21,7 +22,7 @@
     </nav>
     {% elif demo_role == 'operator' %}
     <nav aria-label="Main navigation">
-      <a href="/operator/health">Operator health</a>
+      <a class="nav-link is-active" aria-current="page" href="/operator/health">Operator health</a>
       <form method="post" action="{{ url_for('web.demo_sign_out') }}" class="inline-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <button class="link-button" type="submit">Sign out</button>

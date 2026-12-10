@@ -77,6 +77,7 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
             "grid_naive_local",
             "ignore_unlisted_grid_rooms",
             "ignored_room_ids",
+            "allow_known_room_toggles",
         }
         allowed_source_fields = source_fields | optional_source_fields
         for source in sources:
@@ -95,7 +96,8 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
             capacity, reserved_for_scheduled=min(required_for_discovery, capacity - 1)
         )
         readers = []
-        all_room_ids = set()
+        all_room_ids: set[int] = set()
+        all_ignored_ids: set[int] = set()
         for source in sources:
             room_ids = source["room_ids"]
             if not isinstance(room_ids, list) or not room_ids or any(
@@ -115,6 +117,10 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
             if type(ignore_unlisted_grid_rooms) is not bool:
                 raise ValueError("ignore_unlisted_grid_rooms must be a boolean")
 
+            allow_known_room_toggles = source.get("allow_known_room_toggles", False)
+            if type(allow_known_room_toggles) is not bool:
+                raise ValueError("allow_known_room_toggles must be a boolean")
+
             if "ignored_room_ids" in source:
                 raw_ignored = source["ignored_room_ids"]
                 if not isinstance(raw_ignored, list) or any(
@@ -129,11 +135,17 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
 
             if unique_ids.intersection(ignored_room_ids):
                 raise ValueError("ignored_room_ids must be disjoint from room_ids")
+            if all_room_ids.intersection(ignored_room_ids) or all_ignored_ids.intersection(
+                unique_ids | set(ignored_room_ids)
+            ):
+                raise ValueError("Room and ignored_room_ids sets must be disjoint across sources")
+            all_ignored_ids.update(ignored_room_ids)
             if source["slots_format"] != "libcal-grid" and (
-                ignore_unlisted_grid_rooms or ignored_room_ids
+                ignore_unlisted_grid_rooms or ignored_room_ids or allow_known_room_toggles
             ):
                 raise ValueError(
-                    "ignore_unlisted_grid_rooms and ignored_room_ids require slots_format='libcal-grid'"
+                    "ignore_unlisted_grid_rooms, ignored_room_ids, and allow_known_room_toggles "
+                    "require slots_format='libcal-grid'"
                 )
 
             source_config = LiveSourceConfig(
@@ -147,6 +159,7 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
                 grid_naive_local=grid_naive_local,
                 ignore_unlisted_grid_rooms=ignore_unlisted_grid_rooms,
                 ignored_room_ids=ignored_room_ids,
+                allow_known_room_toggles=allow_known_room_toggles,
             )
             scraper = AvailabilityScraper(
                 source_config,

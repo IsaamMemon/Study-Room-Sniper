@@ -89,7 +89,7 @@ class WorkerTests(unittest.TestCase):
                 for cycle_id in (1, 2):
                     conn.execute(
                         "INSERT INTO read_cycles (id, started_at, status, rooms_expected) "
-                        "VALUES (?, '2026-12-08T16:00:00.000Z', 'running', 1)",
+                        "VALUES (?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-2 hours'), 'running', 1)",
                         (cycle_id,),
                     )
                 conn.execute("INSERT INTO live_read_cycles (read_cycle_id) VALUES (2)")
@@ -100,6 +100,21 @@ class WorkerTests(unittest.TestCase):
                     "SELECT status, error_code FROM read_cycles ORDER BY id"
                 )]
             self.assertEqual(states, [("running", None), ("failed", "WorkerInterrupted")])
+            health = repo.health_summary()
+            self.assertEqual(health["total_cycles_last_hour"], 1)
+            self.assertEqual(health["failed_last_hour"], 1)
+            self.assertEqual(health["live_failures_last_hour"], 1)
+
+            with transaction(database) as conn:
+                conn.execute(
+                    """UPDATE read_cycles
+                       SET completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-61 minutes')
+                       WHERE id = 2"""
+                )
+            aged_health = repo.health_summary()
+            self.assertEqual(aged_health["total_cycles_last_hour"], 0)
+            self.assertEqual(aged_health["failed_last_hour"], 0)
+            self.assertEqual(aged_health["live_failures_last_hour"], 0)
 
     def test_run_worker_sleeps_returned_deferral_before_resuming_interval(self):
         windows = parse_open_windows([
@@ -172,12 +187,14 @@ class WorkerCommandTests(unittest.TestCase):
         self.assertLess(parsed["requests_per_minute"], 20)
         self.assertEqual(parsed["requests_per_minute"], 15)
         self.assertEqual(len(parsed["sources"]), 3)
-        self.assertEqual([len(src["room_ids"]) for src in parsed["sources"]], [8, 6, 1])
+        self.assertEqual([len(src["room_ids"]) for src in parsed["sources"]], [9, 6, 1])
         all_rooms = {rid for src in parsed["sources"] for rid in src["room_ids"]}
-        self.assertEqual(len(all_rooms), 15)
-        self.assertTrue(all_rooms.isdisjoint({25205, 25207, 25199, 25211}))
+        self.assertEqual(len(all_rooms), 16)
+        self.assertIn(25207, parsed["sources"][0]["room_ids"])
+        self.assertTrue(all_rooms.isdisjoint({25205, 25199, 25211}))
         self.assertTrue(all(src.get("ignore_unlisted_grid_rooms") is False for src in parsed["sources"]))
-        self.assertEqual(parsed["sources"][0].get("ignored_room_ids"), [25205, 25207])
+        self.assertTrue(all(src.get("allow_known_room_toggles") is True for src in parsed["sources"]))
+        self.assertEqual(parsed["sources"][0].get("ignored_room_ids"), [25205])
         self.assertEqual(parsed["sources"][1].get("ignored_room_ids"), [25199, 25211])
 
         src0 = parsed["sources"][0]
@@ -191,6 +208,7 @@ class WorkerCommandTests(unittest.TestCase):
             grid_naive_local=src0["grid_naive_local"],
             ignore_unlisted_grid_rooms=src0["ignore_unlisted_grid_rooms"],
             ignored_room_ids=tuple(src0["ignored_room_ids"]),
+            allow_known_room_toggles=src0["allow_known_room_toggles"],
         )
         rooms0 = tuple(
             Room(rid, f"Room {rid}", 6, 3972, 6673, f"https://libcal.utdallas.edu/space/{rid}")
@@ -219,7 +237,7 @@ class WorkerCommandTests(unittest.TestCase):
                 args=["availability-worker", "--config", str(example_path), "--check"]
             )
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertIn("Configuration valid for 15 rooms across 3 sources.", result.output)
+        self.assertIn("Configuration valid for 16 rooms across 3 sources.", result.output)
 
     def test_check_validates_without_reading_source(self):
         result = self.check_config()
@@ -232,6 +250,8 @@ class WorkerCommandTests(unittest.TestCase):
             ({"grid_naive_local": 1}, "grid_naive_local"),
             ({"ignore_unlisted_grid_rooms": "true"}, "ignore_unlisted_grid_rooms"),
             ({"ignore_unlisted_grid_rooms": 1}, "ignore_unlisted_grid_rooms"),
+            ({"allow_known_room_toggles": "true"}, "allow_known_room_toggles"),
+            ({"allow_known_room_toggles": 1}, "allow_known_room_toggles"),
             ({"ignored_room_ids": [True]}, "ignored_room_ids"),
             ({"ignored_room_ids": [0]}, "ignored_room_ids"),
             ({"ignored_room_ids": [-1]}, "ignored_room_ids"),
@@ -240,6 +260,7 @@ class WorkerCommandTests(unittest.TestCase):
             ({"ignored_room_ids": [24501, 25205]}, "disjoint"),
             ({"slots_format": "json-feed", "ignore_unlisted_grid_rooms": True}, "libcal-grid"),
             ({"slots_format": "json-feed", "ignored_room_ids": [25205]}, "libcal-grid"),
+            ({"slots_format": "json-feed", "allow_known_room_toggles": True}, "libcal-grid"),
             ({"unexpected_option": True}, "Unsupported"),
         ]
         base_source = dict(self.config["sources"][0])

@@ -9,9 +9,9 @@
   <input type="hidden" name="next" value="{{ next_url }}">
   {% endif %}
   <label for="netid">Demo NetID</label>
-  <input id="netid" name="netid" autocomplete="username" required maxlength="64" value="{{ netid }}">
+  <input id="netid" name="netid" autocomplete="username" placeholder="e.g. abc123456" required maxlength="64" value="{{ netid }}">
   <label for="email">Email address</label>
-  <input id="email" name="email" type="email" autocomplete="email" required maxlength="254" value="{{ email }}">
+  <input id="email" name="email" type="email" autocomplete="email" placeholder="e.g. student@utdallas.edu" required maxlength="254" value="{{ email }}">
   <button type="submit">Continue to demo</button>
 </form>
 <section class="empty-state operator-entry">
@@ -19,7 +19,7 @@
   <p>Opens the local prototype health page without real operator authentication.</p>
   <form method="post" action="{{ url_for('web.demo_operator_sign_in') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button type="submit">Enter operator demo</button>
+    <button class="secondary-button" type="submit">Enter operator demo</button>
   </form>
 </section>
 {% endblock %}

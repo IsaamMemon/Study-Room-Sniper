@@ -26,6 +26,9 @@ def _parse_boundary(value: object) -> datetime:
         value,
     ):
         raise ValueError("Opening window dates must be ISO timestamps with an offset")
+    # Older Python versions require an explicit offset for UTC timestamps.
+    if value.endswith("Z"):
+        value = value[:-1] + "+00:00"
     parsed = datetime.fromisoformat(value)
     if parsed.utcoffset() is None:
         raise ValueError("Opening window dates must include an offset")

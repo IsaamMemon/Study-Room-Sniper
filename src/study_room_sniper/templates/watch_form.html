@@ -1,6 +1,13 @@
 {% extends "base.html" %}
 {% block title %}New watch · Study Room Sniper{% endblock %}
 {% block content %}
+{% set errors = field_errors|default({}) %}
+{% macro field_status(name) -%}
+  {% if name in errors %}aria-invalid="true" aria-describedby="{{ name }}-error"{% endif %}
+{%- endmacro %}
+{% macro field_error(name) -%}
+  {% if name in errors %}<p class="field-error" id="{{ name }}-error">{{ errors[name] }}</p>{% endif %}
+{%- endmacro %}
 <div class="page-heading">
   <div>
     <h1>New watch</h1>
@@ -18,46 +25,72 @@
   <p><strong>Watch limit:</strong> You have {{ active_watches_count }} of 5 active watches.</p>
 </div>
 
+{% if errors %}
+<div class="message message-error validation-summary" role="alert">
+  <strong>Please correct {{ errors|length }} field{% if errors|length != 1 %}s{% endif %} before continuing:</strong>
+  <ul class="validation-list">
+    {% for name, err_text in errors.items() %}
+    <li><a href="#{{ name }}">{{ err_text }}</a></li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
 <form method="post" class="form-card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label for="target_date">Date</label>
-  <input id="target_date" name="target_date" type="date" required min="{{ min_date }}" max="{{ max_date }}" value="{{ values.target_date }}">
+  <input id="target_date" name="target_date" type="date" required min="{{ min_date }}" max="{{ max_date }}" value="{{ values.target_date }}" {{ field_status('target_date') }}>
+  {{ field_error('target_date') }}
   <label for="start_time">Start time</label>
-  <input id="start_time" name="start_time" type="time" required value="{{ values.start_time }}">
+  <input id="start_time" name="start_time" type="time" required value="{{ values.start_time }}" {{ field_status('start_time') }}>
+  {{ field_error('start_time') }}
   <label for="end_time">End time</label>
-  <input id="end_time" name="end_time" type="time" required value="{{ values.end_time }}">
+  <input id="end_time" name="end_time" type="time" required value="{{ values.end_time }}" {{ field_status('end_time') }}>
+  {{ field_error('end_time') }}
   <label for="min_group_size">Minimum group size</label>
-  <input id="min_group_size" name="min_group_size" type="number" min="1" max="{{ max_capacity }}" step="1" required value="{{ values.min_group_size }}">
+  <input id="min_group_size" name="min_group_size" type="number" min="1" max="{{ max_capacity }}" step="1" required value="{{ values.min_group_size }}" {{ field_status('min_group_size') }}>
+  {{ field_error('min_group_size') }}
   <div class="form-actions">
-    <button type="submit">Save watch</button>
+    <button type="submit" name="action" value="save">Save watch</button>
+    <button class="secondary-button" type="submit" name="action" value="preview">Check matching slots</button>
     <a class="secondary-action" href="{{ url_for('web.my_watches') }}">Cancel</a>
   </div>
 </form>
 
 <section class="preview-panel" aria-labelledby="matching-slots-heading">
   <div class="preview-header">
-    <h2 id="matching-slots-heading">Currently free matching slots (latest snapshot)</h2>
+    <h2 id="matching-slots-heading">{% if preview_has_window and not errors %}Currently free matching slots (latest snapshot){% else %}Free slots in the latest snapshot{% endif %}</h2>
     {% if preview_checked_at %}
     <span class="badge {% if preview_is_live %}badge-live{% else %}badge-fixture{% endif %}">
       {% if preview_is_live %}Live LibCal{% else %}Fixture{% endif %}
     </span>
     {% endif %}
   </div>
-  {% if preview_checked_at %}
+  {% if errors %}
+  <p>Correct the highlighted fields to check for matching slots.</p>
+  {% elif preview_checked_at %}
   <p class="snapshot-meta">
     Snapshot checked: <time datetime="{{ preview_checked_at }}">{{ preview_checked_at_display or preview_checked_at }}</time>
     {% if preview_has_window %} · Filtered to your selected date and window{% endif %}
   </p>
+  {% if not preview_has_window %}<p>Choose a date and time range, then select Check matching slots.</p>{% endif %}
   {% if preview_slots %}
-  <p>These rooms are already shown as open in the latest snapshot — you can book directly on LibCal now:</p>
+  {% if preview_is_live %}
+  <p>The latest snapshot showed these slots as free. Check current availability on LibCal.</p>
+  {% else %}
+  <p>These sample slots are for testing the watch.</p>
+  {% endif %}
   <ul class="slot-list">
     {% for slot in preview_slots %}
     <li class="slot-card">
       <div>
-        <strong>{{ slot.room_name }}</strong>
-        {% if slot.capacity %}<span class="badge badge-capacity">{{ slot.capacity }} seats</span>{% endif %}
+        <div class="slot-title">
+          <strong>{{ slot.room_name }}</strong>
+          {% if slot.category_label %}<span class="badge badge-category-{{ slot.category_key }}">{{ slot.category_label }}</span>{% endif %}
+          {% if slot.capacity %}<span class="badge badge-capacity">{{ slot.capacity }} seats</span>{% endif %}
+        </div>
         <div class="slot-time">
-          {{ slot.local_date }} · {{ slot.local_start }}–{{ slot.local_end }} {{ slot.tz_label }}
+          {{ slot.local_date }}{% if slot.weekday_label %} ({{ slot.weekday_label }}){% endif %} · {{ slot.local_start }}–{{ slot.local_end }} {{ slot.tz_label }}{% if slot.duration_label %} · {{ slot.duration_label }}{% endif %}
         </div>
       </div>
       {% if slot.booking_url %}
@@ -70,7 +103,7 @@
   <p class="snapshot-meta">Showing {{ preview_slots|length }} of {{ preview_total_count }} matching slots. <a href="{{ url_for('web.availability', target_date=values.target_date, min_group_size=values.min_group_size) }}">View all in Room availability</a>.</p>
   {% endif %}
   {% else %}
-  <p>No upcoming free slots in the latest snapshot match these criteria yet. Save this watch to be notified when an opening appears.</p>
+  <p>The latest snapshot lists no free slots for these criteria. It may not cover the full selected window.</p>
   {% endif %}
   {% else %}
   <p>No completed availability snapshot has been recorded yet. Save your watch and the worker will check upcoming openings.</p>

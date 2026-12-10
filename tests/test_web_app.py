@@ -440,6 +440,60 @@ class WebAppTests(unittest.TestCase):
         self.assertIn("start_time=14:00", html)
         self.assertIn("end_time=14:30", html)
 
+    def test_check_matching_slots_uses_edited_fields_without_saving(self) -> None:
+        watch, _ = self._seed_live_snapshot_and_claim()
+        self._sign_in_student(self.client, "alice123", "alice123@utdallas.edu")
+        page = self.client.get(
+            f"/watches/new?target_date={self.tomorrow.isoformat()}&start_time=14:00&end_time=15:00"
+        ).get_data(as_text=True)
+        self.assertIn("Bluebonnet (MC 3.618)", page)
+        data = {
+            "csrf_token": _extract_csrf(page),
+            "target_date": self.tomorrow.isoformat(),
+            "start_time": "16:00",
+            "end_time": "17:00",
+            "min_group_size": "8",
+            "action": "preview",
+        }
+        preview = self.client.post("/watches/new", data=data)
+        self.assertEqual(preview.status_code, 200)
+        html = preview.get_data(as_text=True)
+        self.assertIn("Smart Austin Room (MC 3.232)", html)
+        self.assertNotIn("Bluebonnet (MC 3.618)", html)
+        self.assertIn('value="16:00"', html)
+        self.assertEqual(len(self.repo.list_watches(watch["student_id"])), 1)
+
+        saved = self.client.post("/watches/new", data={**data, "action": "save"})
+        self.assertEqual(saved.status_code, 302)
+        self.assertEqual(len(self.repo.list_watches(watch["student_id"])), 2)
+
+    def test_watch_filter_capacity_and_invalid_inputs_get_actionable_feedback(self) -> None:
+        self._seed_live_snapshot_and_claim()
+        self._sign_in_student(self.client, "alice123", "alice123@utdallas.edu")
+        availability = self.client.get(
+            f"/availability?target_date={self.tomorrow.isoformat()}&min_group_size=11"
+        ).get_data(as_text=True)
+        self.assertIn("The largest listed room seats 10", availability)
+        self.assertIn("It may not cover the selected date.", availability)
+        self.assertNotIn("min_group_size=11", availability)
+        form = self.client.get("/watches/new?min_group_size=11").get_data(as_text=True)
+        self.assertIn("The largest listed room seats 10", form)
+        self.assertNotIn('value="11"', form)
+        invalid = self.client.post("/watches/new", data={
+            "csrf_token": _extract_csrf(form),
+            "target_date": self.tomorrow.isoformat(),
+            "start_time": "16:00",
+            "end_time": "14:00",
+            "min_group_size": "4",
+            "action": "preview",
+        })
+        self.assertEqual(invalid.status_code, 400)
+        invalid_html = invalid.get_data(as_text=True)
+        self.assertIn('aria-invalid="true" aria-describedby="end_time-error"', invalid_html)
+        self.assertIn('id="end_time-error">End time must be later', invalid_html)
+        malformed = self.client.post("/watches/new", data={"csrf_token": "\u2603"})
+        self.assertEqual(malformed.status_code, 400)
+
     def test_operator_health_access_control_stats_and_no_pii(self) -> None:
         self._seed_live_snapshot_and_claim()
 
@@ -645,6 +699,125 @@ class WebAppTests(unittest.TestCase):
         health_html = op_client.get("/operator/health").get_data(as_text=True)
         self.assertIn("Go to demo sign-in", health_html)
         self.assertNotIn("Return to watch list", health_html)
+
+    def test_ui_deduplicates_capacity_suffix_formats_central_watch_windows_and_filters_categories(
+        self,
+    ) -> None:
+        student = self.repo.get_or_create_student("uistu", "uistu@utdallas.edu")
+        watch = self.repo.create_watch(
+            student["id"], self.tomorrow.isoformat(), "14:00", "15:00", 4
+        )
+        observed = datetime.now(timezone.utc)
+        rooms = (
+            Room(
+                25207,
+                "Prickly Pear (MC 2.520) (Capacity 4)",
+                4,
+                3972,
+                6673,
+                "https://libcal.utdallas.edu/space/25207",
+            ),
+            Room(
+                25198,
+                "Smart Chili Room (MC 3.701) (Capacity 4)",
+                4,
+                4255,
+                7112,
+                "https://libcal.utdallas.edu/space/25198",
+            ),
+            Room(
+                140582,
+                "Mindfulness (MC 2.518) (Capacity 2)",
+                2,
+                16674,
+                35207,
+                "https://libcal.utdallas.edu/space/140582",
+            ),
+        )
+        slots = (
+            Slot(
+                25207,
+                "Prickly Pear (MC 2.520) (Capacity 4)",
+                4,
+                datetime.combine(self.tomorrow, time(14, 0), CAMPUS_ZONE),
+                datetime.combine(self.tomorrow, time(14, 30), CAMPUS_ZONE),
+                True,
+                observed,
+                "https://libcal.utdallas.edu/space/25207",
+            ),
+            Slot(
+                25198,
+                "Smart Chili Room (MC 3.701) (Capacity 4)",
+                4,
+                datetime.combine(self.tomorrow, time(14, 0), CAMPUS_ZONE),
+                datetime.combine(self.tomorrow, time(14, 30), CAMPUS_ZONE),
+                True,
+                observed,
+                "https://libcal.utdallas.edu/space/25198",
+            ),
+            Slot(
+                140582,
+                "Mindfulness (MC 2.518) (Capacity 2)",
+                2,
+                datetime.combine(self.tomorrow, time(11, 0), CAMPUS_ZONE),
+                datetime.combine(self.tomorrow, time(11, 30), CAMPUS_ZONE),
+                True,
+                observed,
+                "https://libcal.utdallas.edu/space/140582",
+            ),
+        )
+        scraper = _ScriptedScraper(AvailabilitySnapshot(observed, rooms, slots))
+        run_live_cycle(self.repo, LiveAvailabilityReader(((scraper, 3),)))
+
+        self._sign_in_student(self.client, "uistu", "uistu@utdallas.edu")
+
+        # 1. /availability strips trailing '(Capacity N)' and supports category filtering & quick-date chips
+        avail_all = self.client.get("/availability").get_data(as_text=True)
+        self.assertIn("Prickly Pear (MC 2.520)", avail_all)
+        self.assertIn("Smart Chili Room (MC 3.701)", avail_all)
+        self.assertNotIn("(Capacity 4)", avail_all)
+        self.assertNotIn("(Capacity 2)", avail_all)
+        self.assertIn("Group Study", avail_all)
+        self.assertIn("Smart Room", avail_all)
+        self.assertIn("30 min", avail_all)
+        self.assertIn("All dates", avail_all)
+        self.assertIn("Today (", avail_all)
+        self.assertIn("Tomorrow (", avail_all)
+
+        avail_smart = self.client.get("/availability?category=smart").get_data(as_text=True)
+        self.assertIn("Upcoming free slots (1)", avail_smart)
+        self.assertIn("Listed active rooms (3)", avail_smart)
+
+        avail_bad_cat = self.client.get("/availability?category=bogus")
+        self.assertEqual(avail_bad_cat.status_code, 200)
+        self.assertIn("Ignored invalid room category filter.", avail_bad_cat.get_data(as_text=True))
+
+        # 2. /watches and /watches/<id>/cancel show 12-hour Central Time + 24-hour notation and clean room names
+        watches_html = self.client.get("/watches").get_data(as_text=True)
+        self.assertIn("2:00 PM–3:00 PM", watches_html)
+        self.assertIn("(14:00–15:00)", watches_html)
+        self.assertNotIn("(Capacity 4)", watches_html)
+
+        cancel_html = self.client.get(f"/watches/{watch['id']}/cancel").get_data(as_text=True)
+        self.assertIn("2:00 PM–3:00 PM", cancel_html)
+        self.assertIn("(14:00 to 15:00)", cancel_html)
+
+        # 3. Invalid POST to /watches/new renders top validation summary with anchor links
+        form_page = self.client.get("/watches/new").get_data(as_text=True)
+        bad_post = self.client.post(
+            "/watches/new",
+            data={
+                "csrf_token": _extract_csrf(form_page),
+                "target_date": self.tomorrow.isoformat(),
+                "start_time": "15:00",
+                "end_time": "14:00",
+                "min_group_size": "2",
+            },
+        )
+        self.assertEqual(bad_post.status_code, 400)
+        bad_post_html = bad_post.get_data(as_text=True)
+        self.assertIn('class="message message-error validation-summary"', bad_post_html)
+        self.assertIn('href="#end_time"', bad_post_html)
 
 
 if __name__ == "__main__":

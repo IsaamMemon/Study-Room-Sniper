@@ -24,7 +24,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-*(Calling `.\.venv\Scripts\python` or `.venv/bin/python` directly avoids PowerShell script-activation restrictions; moreover, `run.py` and `tests/` automatically attach a local `.venv` when invoked with a matching system Python interpreter.)*
+Calling the virtual environment's Python directly avoids PowerShell script-activation restrictions. The `run.py` entry point and application tests can also load missing dependencies from a local virtual environment created with the same Python major and minor version.
 
 ## Running the Application Locally
 
@@ -40,26 +40,31 @@ Start the Flask web interface from the repository root:
 .venv/bin/python -m flask --app run.py run
 ```
 
-Navigate to `http://127.0.0.1:5000` to authenticate a local session, inspect current room availability (`/availability`), create up to five concurrent watches (`UC-01`, `FR-13`), or cancel an active watch (`UC-03`, `FR-09`). Furthermore, in a second terminal, execute an offline fixture read cycle against the shared SQLite store (`S1`):
+Navigate to `http://127.0.0.1:5000` to authenticate a local session, inspect current room availability (`/availability`), create up to five concurrent watches (`UC-01`, `FR-13`), or cancel an active watch (`UC-03`, `FR-09`).
+
+In a second terminal, run the offline fixture cycle against a dedicated SQLite database.
 
 ```powershell
 # Windows (PowerShell)
+$env:SRS_DATABASE = "src/instance/fixture.sqlite"
 .\.venv\Scripts\python -m flask --app run.py fixture-cycle
 ```
 
 ```sh
 # macOS / Linux
-.venv/bin/python -m flask --app run.py fixture-cycle
+SRS_DATABASE=src/instance/fixture.sqlite .venv/bin/python -m flask --app run.py fixture-cycle
 ```
 
-By default, both the web process and the background reader resolve the database path from `SRS_DATABASE` when defined, falling back to `src/instance/study-room-sniper.sqlite`. Detailed procedures for configuring approved live reads, enforcing library opening windows (`FR-03`), sharing the rolling-minute request budget (`QR-05`), and inspecting operator read health (`UC-04`, `FR-14`) appear in the [availability worker guide](docs/availability-worker.md).
+To inspect fixture results in the web interface, start a web instance with the same fixture database. The web interface and background reader use `SRS_DATABASE`, then the legacy `STUDY_ROOM_SNIPER_DB` setting, and default to `src/instance/study-room-sniper.sqlite`.
+
+See the [availability worker guide](docs/availability-worker.md) for approved live reads, library opening windows (`FR-03`), the shared request budget (`QR-05`), and operator health (`UC-04`, `FR-14`).
 
 ## Verification Suites
 
 After completing **One-Time Environment Setup** above (`pip install -r requirements.txt`), execute the application, persistence, and worker integration checks from the repository root:
 
 ```powershell
-# Windows (PowerShell) — works via .\.venv\Scripts\python or plain python once .venv is installed
+# Windows (PowerShell)
 .\.venv\Scripts\python -B -m unittest discover -s tests -t .
 ```
 

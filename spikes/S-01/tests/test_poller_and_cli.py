@@ -1710,6 +1710,107 @@ class TestApprovedLibCalGrid(unittest.TestCase):
         self.assertTrue(slot.bookable)
         self.assertEqual(scraper.confirm_slots_live((slot.key,), rooms=rooms), {slot.key})
 
+    def test_grid_allow_known_room_toggles_handles_offline_and_reopened_rooms_and_rejects_unknowns(
+        self,
+    ) -> None:
+        # Config validation for allow_known_room_toggles
+        for bad_cfg in (
+            {"allow_known_room_toggles": "true"},
+            {"allow_known_room_toggles": 1},
+            {"slots_format": "json-feed", "allow_known_room_toggles": True},
+            {"expected_room_ids": (), "allow_known_room_toggles": True},
+        ):
+            with self.subTest(bad_cfg=bad_cfg):
+                with self.assertRaises(ValidationError):
+                    LiveSourceConfig(**(self.config | bad_cfg))
+
+        toggle_cfg = LiveSourceConfig(
+            **(
+                self.config
+                | {
+                    "grid_naive_local": True,
+                    "ignore_unlisted_grid_rooms": False,
+                    "ignored_room_ids": (25205,),
+                    "allow_known_room_toggles": True,
+                }
+            )
+        )
+        current_html = {"body": b""}
+        current_grid = {"body": b""}
+        scraper = AvailabilityScraper(
+            toggle_cfg,
+            campus_tz=CST,
+            transport=lambda *_: HttpResponse(
+                200, {"Content-Type": "text/html"}, current_html["body"]
+            ),
+            grid_transport=lambda *_: HttpResponse(
+                200, {"Content-Type": "application/json"}, current_grid["body"]
+            ),
+        )
+
+        # 1. Known room 24502 goes temporarily offline; grid still emits 24501, 24502, and 25205
+        current_html["body"] = (
+            b"<script>var resources=[];"
+            b'resources.push({eid:24501,lid:3972,gid:6673,capacity:4,title:"Room 24501",url:"/space/24501"});'
+            b"</script>"
+        )
+        current_grid["body"] = json.dumps({
+            "slots": [
+                {"itemId": 24501, "start": "2026-12-09 10:00:00", "end": "2026-12-09 10:30:00"},
+                {
+                    "itemId": 24502,
+                    "start": "2026-12-09 10:00:00",
+                    "end": "2026-12-09 10:30:00",
+                    "className": "s-lc-eq-checkout",
+                },
+                {
+                    "itemId": 25205,
+                    "start": "2026-12-09 10:00:00",
+                    "end": "2026-12-09 10:30:00",
+                    "className": "s-lc-eq-checkout",
+                },
+            ]
+        }).encode("utf-8")
+        snap_reduced, _ = scraper.poll_live(target_dates=(date(2026, 12, 9),))
+        self.assertEqual([r.room_id for r in snap_reduced.rooms], [24501])
+        self.assertEqual([s.room_id for s in snap_reduced.slots], [24501])
+
+        # 2. Previously ignored known room 25205 reopens alongside 24501 and 24502
+        current_html["body"] = (
+            b"<script>var resources=[];"
+            b'resources.push({eid:24501,lid:3972,gid:6673,capacity:4,title:"Room 24501",url:"/space/24501"});'
+            b'resources.push({eid:24502,lid:3972,gid:6673,capacity:6,title:"Room 24502",url:"/space/24502"});'
+            b'resources.push({eid:25205,lid:3972,gid:6673,capacity:4,title:"Monarch",url:"/space/25205"});'
+            b"</script>"
+        )
+        current_grid["body"] = json.dumps({
+            "slots": [
+                {"itemId": 24501, "start": "2026-12-09 10:00:00", "end": "2026-12-09 10:30:00"},
+                {"itemId": 24502, "start": "2026-12-09 10:00:00", "end": "2026-12-09 10:30:00"},
+                {"itemId": 25205, "start": "2026-12-09 10:00:00", "end": "2026-12-09 10:30:00"},
+            ]
+        }).encode("utf-8")
+        snap_expanded, _ = scraper.poll_live(target_dates=(date(2026, 12, 9),))
+        self.assertEqual([r.room_id for r in snap_expanded.rooms], [24501, 24502, 25205])
+        self.assertEqual([s.room_id for s in snap_expanded.slots], [24501, 24502, 25205])
+
+        # 3. Unknown room ID outside expected_room_ids | ignored_room_ids still fails closed
+        current_grid["body"] = json.dumps({
+            "slots": [
+                {"itemId": 999999, "start": "2026-12-09 10:00:00", "end": "2026-12-09 10:30:00"},
+            ]
+        }).encode("utf-8")
+        with self.assertRaises(ValidationError):
+            scraper.poll_live(target_dates=(date(2026, 12, 9),))
+
+        current_html["body"] = (
+            b"<script>var resources=[];"
+            b'resources.push({eid:999999,lid:3972,gid:6673,capacity:4,title:"Unknown",url:"/space/999999"});'
+            b"</script>"
+        )
+        with self.assertRaises(ValidationError):
+            scraper.poll_live(target_dates=(date(2026, 12, 9),))
+
 
 class TestOfflineCli(unittest.TestCase):
     """Deterministic offline CLI and watch-service cycle import JSON output."""
