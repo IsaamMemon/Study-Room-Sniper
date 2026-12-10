@@ -48,10 +48,19 @@ CREATE TABLE IF NOT EXISTS read_cycles (
 CREATE INDEX IF NOT EXISTS idx_read_cycles_status_completed
     ON read_cycles(status, completed_at);
 
+CREATE INDEX IF NOT EXISTS idx_read_cycles_legacy_stamp
+    ON read_cycles(status, completed_at)
+    WHERE completed_at NOT GLOB '????-??-??T??:??:??.??????Z' OR completed_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS live_read_cycles (
     read_cycle_id INTEGER PRIMARY KEY REFERENCES read_cycles(id) ON DELETE CASCADE,
     confirmation_failures INTEGER NOT NULL DEFAULT 0 CHECK (confirmation_failures >= 0),
     confirmation_error_code TEXT
+);
+
+CREATE TABLE IF NOT EXISTS availability_content (
+    read_cycle_id INTEGER PRIMARY KEY REFERENCES read_cycles(id) ON DELETE CASCADE,
+    version TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS availability_slots (

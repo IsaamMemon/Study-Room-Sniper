@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 import inspect
 import math
 import time
 from typing import TYPE_CHECKING, Any
+
+from study_room_libcal import RateLimitError
 
 from ..campus_time import as_utc, utc_stamp
 
@@ -17,6 +19,10 @@ if TYPE_CHECKING:
 
 
 SlotKey = tuple[str, str, str]
+
+
+class LivePollDeferred(RateLimitError):
+    """The shared limiter deferred the full discovery read before it began."""
 
 
 def slot_key(slot: Mapping[str, Any]) -> SlotKey:
@@ -38,6 +44,7 @@ class LiveConfirmation:
     error_code: str | None = None
     unavailable: frozenset[SlotKey] = frozenset()
     withdrawn_room_ids: frozenset[str] = frozenset()
+    capacities: Mapping[str, int] = field(default_factory=dict)
 
 
 def _supports_rooms_parameter(scraper: object) -> bool:
@@ -83,25 +90,55 @@ class LiveAvailabilityReader:
         self._room_cache: dict[int, tuple[tuple[Room, ...], float]] = {}
         self._confirmation_start = 0
 
+    def _cached_rooms(self, index: int, now: float) -> tuple[Room, ...] | None:
+        cached = self._room_cache.get(index)
+        if cached is None:
+            return None
+        rooms, cached_at = cached
+        if now - cached_at >= self._room_cache_ttl_seconds:
+            self._room_cache.pop(index, None)
+            return None
+        return rooms
+
+    def _prepare_read(
+        self, target_dates: Sequence[date],
+    ) -> tuple[tuple[AvailabilityScraper, int, tuple[Room, ...] | None], ...]:
+        from study_room_libcal import AvailabilityScraper, RollingRateLimiter
+
+        now = self._monotonic_clock()
+        read_plan = tuple(
+            (scraper, expected, self._cached_rooms(index, now))
+            for index, (scraper, expected) in enumerate(self._sources)
+        )
+        required: dict[RollingRateLimiter, int] = {}
+        for scraper, _, cached_rooms in read_plan:
+            if isinstance(scraper, AvailabilityScraper):
+                limiter = scraper.limiter
+                required[limiter] = required.get(limiter, 0) + scraper.poll_request_count(
+                    target_dates, needs_catalogue=cached_rooms is None,
+                )
+        for limiter, count in required.items():
+            try:
+                limiter.require_capacity(count)
+            except RateLimitError as exc:
+                raise LivePollDeferred(str(exc), retry_after_seconds=exc.retry_after_seconds) from exc
+        return read_plan
+
+    def preflight(self, target_dates: Sequence[date]) -> None:
+        """Check the full read's request budget without contacting any source."""
+        self._prepare_read(target_dates)
+
     def read(self, target_dates: Sequence[date]) -> LiveSnapshot:
         from study_room_libcal import ScraperError, ValidationError
 
+        read_plan = self._prepare_read(target_dates)
         rooms: list[dict[str, Any]] = []
         slots: list[dict[str, Any]] = []
         source_rooms: list[tuple[Room, ...]] = []
         seen_rooms: set[int] = set()
-        for idx, (scraper, expected) in enumerate(self._sources):
-            now = self._monotonic_clock()
-            cached = self._room_cache.get(idx)
-            cached_rooms: tuple[Room, ...] | None = None
-            if cached is not None and self._room_cache_ttl_seconds > 0:
-                entry_rooms, cached_at = cached
-                if (now - cached_at) < self._room_cache_ttl_seconds:
-                    cached_rooms = entry_rooms
-                else:
-                    self._room_cache.pop(idx, None)
+        for idx, (scraper, expected, cached_rooms) in enumerate(read_plan):
             try:
-                if cached_rooms is not None and self._accepts_rooms[idx]:
+                if cached_rooms is not None:
                     snapshot, _ = scraper.poll_live(target_dates=target_dates, rooms=cached_rooms)
                 else:
                     snapshot, _ = scraper.poll_live(target_dates=target_dates)
@@ -117,8 +154,9 @@ class LiveAvailabilityReader:
                 room_ids = {room.room_id for room in snapshot.rooms}
                 if seen_rooms.intersection(room_ids):
                     raise ValidationError("Live inventory contains a room from multiple sources")
-            except (ScraperError, ValidationError):
-                self._room_cache.pop(idx, None)
+            except ScraperError as exc:
+                if not isinstance(exc, RateLimitError) or exc.is_upstream_429:
+                    self._room_cache.pop(idx, None)
                 raise
             if cached_rooms is None and self._room_cache_ttl_seconds > 0 and self._accepts_rooms[idx]:
                 self._room_cache[idx] = (snapshot.rooms, self._monotonic_clock())
@@ -139,11 +177,12 @@ class LiveAvailabilityReader:
         return LiveSnapshot(rooms, slots, tuple(source_rooms))
 
     def confirm(self, snapshot: LiveSnapshot, candidates: Collection[SlotKey]) -> LiveConfirmation:
-        from study_room_libcal import RateLimitError, ScraperError
+        from study_room_libcal import ScraperError
 
         confirmed: set[SlotKey] = set()
         unavailable: set[SlotKey] = set()
         withdrawn_room_ids: set[str] = set()
+        capacities: dict[str, int] = {}
         failures = 0
         error_code = None
         first_deferred = None
@@ -165,14 +204,15 @@ class LiveAvailabilityReader:
                 ordered_keys = tuple(sorted(keys))
                 if can_toggle:
                     fresh, catalogue = scraper.confirm_slots_live_with_catalogue(ordered_keys)
-                    if set(rooms) != set(catalogue):
-                        self._room_cache.pop(idx, None)
-                        active_ids = {str(room.room_id) for room in catalogue if room.active}
-                        withdrawn_room_ids.update(
-                            str(room.room_id)
-                            for room in rooms
-                            if room.active and str(room.room_id) not in active_ids
-                        )
+                    active_capacity = {str(room.room_id): room.capacity for room in catalogue if room.active}
+                    capacities.update(active_capacity)
+                    withdrawn_room_ids.update(
+                        str(room.room_id)
+                        for room in rooms
+                        if room.active and str(room.room_id) not in active_capacity
+                    )
+                    if self._room_cache_ttl_seconds > 0 and self._accepts_rooms[idx]:
+                        self._room_cache[idx] = (tuple(catalogue), self._monotonic_clock())
                 else:
                     fresh = scraper.confirm_slots_live(ordered_keys, rooms=rooms)
             except ScraperError as exc:
@@ -193,4 +233,5 @@ class LiveAvailabilityReader:
             frozenset(confirmed), failures, error_code,
             unavailable=frozenset(unavailable),
             withdrawn_room_ids=frozenset(withdrawn_room_ids),
+            capacities=capacities,
         )

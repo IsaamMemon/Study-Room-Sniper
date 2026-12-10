@@ -6,20 +6,23 @@
     <h1>Room availability</h1>
     <p>See which rooms were free at the last check. Times are shown in Dallas time (America/Chicago).</p>
   </div>
-  <a class="button" href="{{ url_for('web.new_watch', target_date=filter_date, min_group_size=watch_group_size) }}">New watch</a>
+  <a class="button" id="availability-new-watch" href="{{ url_for('web.new_watch', target_date=filter_date, min_group_size=watch_group_size) }}">New watch</a>
 </div>
 
-{% if is_live %}
-<label class="refresh-option" hidden><input id="refresh-openings" type="checkbox" checked> Auto-refresh openings</label>
-<span id="refresh-status" role="status"></span>
+{% if is_live or not checked_at %}
+<label class="refresh-option" hidden><input id="refresh-openings" type="checkbox" checked data-revision-url="{{ url_for('web.availability_revision') }}"> Auto-refresh openings</label>
+<span id="refresh-status" role="status">{% if stale %}No live check has completed in the last two minutes.{% endif %}</span>
 <script defer src="{{ url_for('web.static', filename='availability.js') }}"></script>
 {% endif %}
-<section class="snapshot-summary" id="snapshot-status" aria-label="Latest snapshot status">
+<section class="snapshot-summary" id="snapshot-status" aria-label="Latest snapshot status"
+         data-revision="{{ snapshot_revision }}" data-content-version="{{ snapshot_content_version }}"
+         data-campus-date="{{ min_date }}"
+         data-is-live="{{ 'true' if is_live else 'false' }}" data-next-slot-start="{{ next_slot_start or '' }}">
   <div class="snapshot-summary-row">
     <div>
       <strong>Last check</strong>
       {% if checked_at %}
-      <time datetime="{{ checked_at }}">{{ checked_at_display or checked_at }}</time>
+      <time id="availability-checked-at" datetime="{{ checked_at }}">{{ checked_at_display or checked_at }}</time>
       {% else %}
       The reader has no completed checks yet.
       {% endif %}

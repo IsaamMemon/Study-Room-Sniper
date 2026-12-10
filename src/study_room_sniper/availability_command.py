@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import sys
-from time import sleep
+from time import monotonic, sleep
 from typing import TextIO
 
 import click
@@ -41,7 +41,7 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
         SourcePolicyError,
     )
 
-    from .availability.reader import LiveAvailabilityReader
+    from .availability.reader import LiveAvailabilityReader, LivePollDeferred
     from .cycles import run_live_cycle
 
     if once and check:
@@ -49,7 +49,8 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
 
     repository = current_app.extensions["db"]
     try:
-        settings = json.load(config)
+        with config:
+            settings = json.load(config)
         if not isinstance(settings, dict):
             raise ValueError("The worker configuration must be a JSON object")
         fields = {"approval_reference", "requests_per_minute", "interval_seconds", "open_windows", "sources"}
@@ -218,15 +219,25 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
                     raise click.ClickException(f"Availability read deferred for {delay:.0f} seconds")
                 return delay
             can_wait_for_confirmation = capacity < required_for_discovery + required_for_confirmation
+            started_at = monotonic()
             try:
                 email_sink = ConsoleEmailSink(stream=sys.stderr) if show_emails else None
                 result = run_live_cycle(repository, reader, sink=email_sink)
+            except LivePollDeferred as exc:
+                delay = exc.retry_after_seconds or interval
+                if once:
+                    raise click.ClickException(f"Availability read deferred for {delay:.0f} seconds") from exc
+                return delay
             except ScraperError as exc:
                 if once:
                     raise click.ClickException(type(exc).__name__) from exc
                 click.echo(f"Availability cycle failed ({type(exc).__name__}).", err=True)
             else:
-                click.echo(json.dumps(result))
+                click.echo(json.dumps({
+                    **result,
+                    "cycle_seconds": round(monotonic() - started_at, 3),
+                    "requests_last_minute": limiter.current_count(),
+                }))
             finally:
                 checkpoint.defer_restart(datetime.now(timezone.utc), limiter.cooldown_remaining())
             return None

@@ -351,6 +351,16 @@ class RollingRateLimiter:
                 self._non_poll_count += needed
             return now
 
+    def require_capacity(self, count: int, kind: str = "poll") -> None:
+        """Check admission and its retry delay without charging any requests."""
+        validated_kind = _validate_kind(kind)
+        needed = _require_strict_int(count, "count", min_value=1)
+
+        with self._lock:
+            now = self._now_locked()
+            self._prune_locked(now)
+            self._check_admission_locked(now, validated_kind, needed)
+
     def has_capacity_for(self, count: int, kind: str = "poll") -> bool:
         """Return True iff ``count`` requests of ``kind`` can currently be admitted."""
         validated_kind = _validate_kind(kind)

@@ -16,13 +16,13 @@ The public calendars showed 16 published spaces across three locations on 9 Dece
 
 P1 calls for nine Group Study Rooms and eight Smart Rooms. The example reflects the rooms published on the observation date. The grid also returned temporarily unavailable rooms, including Monarch (`25205`) and Smart Tejas (`25211`). With `allow_known_room_toggles` enabled, the worker can restore known rooms when they return to the catalogue. Purple Sage (`25199`), the One Button Studio, stays out of the UT Dallas example's inventory even if the catalogue lists it again. The example rejects unknown IDs and keeps the last complete snapshot if a catalogue is empty or a slot is malformed. [LibCal index](https://libcal.utdallas.edu/) · [All rooms](https://libcal.utdallas.edu/allspaces) · [Group calendar](https://libcal.utdallas.edu/spaces?gid=6673&lid=3972) · [Smart calendar](https://libcal.utdallas.edu/spaces?gid=7112&lid=4255) · [Mindfulness calendar](https://libcal.utdallas.edu/spaces?lid=16674&gid=35207)
 
-Copy `availability-config.example.json` to `availability-config.json`. Replace `REPLACE_WITH_LIBRARY_APPROVAL` and set the approved request rate and opening windows before polling. You can run `--check` with the placeholder. The example uses 90 seconds between cycles and a 15-request shared cap per rolling minute. Its dated windows follow the published library hours through the end of finals at 8 p.m. Central on December 16, 2026. Update the windows from the posted schedule before running beyond that date. The excerpt below shows one source.
+Copy `availability-config.example.json` to `availability-config.json`. Replace `REPLACE_WITH_LIBRARY_APPROVAL` and set the approved request rate and opening windows before polling. You can run `--check` with the placeholder. The example targets a new sweep every 30 seconds under a shared cap of 20 requests per rolling minute. The worker waits for enough capacity to complete a full sweep. Its dated windows follow the published library hours through the end of finals at 8 p.m. Central on December 16, 2026. Update the windows from the posted schedule before running beyond that date. The excerpt below shows one source.
 
 ```json
 {
   "approval_reference": "REPLACE_WITH_LIBRARY_APPROVAL",
-  "requests_per_minute": 15,
-  "interval_seconds": 90,
+  "requests_per_minute": 20,
+  "interval_seconds": 30,
   "open_windows": [
     {"opens": "2026-12-09T07:00:00-06:00", "closes": "2026-12-10T00:00:00-06:00"}
   ],
@@ -72,7 +72,9 @@ From the repository root, run the worker with the virtual environment from the [
 
 On December 9, 2026, three live checks on a 90-second interval each read 16 McDermott rooms. One demo watch matched six room slots. The worker confirmed all six and grouped them into one simulated email. The next two cycles produced zero duplicate claims. The run used 16 requests in total and peaked at 10 in a rolling minute.
 
-The availability page checks the local database every 30 seconds while the page is visible and auto-refresh is enabled. Opening another browser tab does not add any LibCal requests.
+The availability page checks a small local JSON response every four seconds while visible and auto-refresh is enabled. It fetches the room list when rooms or openings change, a slot starts or the Dallas date changes. Identical snapshots update the last check time in place. Every browser uses the same worker, which makes the LibCal requests independently.
+
+A faster verification run on December 9, 2026, completed six live sweeps at a median 30-second interval without failures. Each sweep read 16 rooms. The highest rolling count reported at cycle completion was nine requests. A test watch received one batch of three confirmed matches and the next sweep produced zero duplicates.
 
 1. **Loopback HTTPS endurance run (FR-03, FR-05, FR-14, QR-05):** Over a simulated one-hour run against a local HTTPS server modeling 17 rooms across two partitions, the worker made 167 requests on a 90 s cadence, peaked at 6 requests per rolling minute, kept the last complete snapshot across an injected `HTTP 429` response, suppressed a slot withdrawn before confirmation, and recorded 17 unique alert claims.
 2. **Captured public calendar replay (FR-04, FR-12):** All 1,808 dated intervals captured from the public calendars on 9 December 2026 (704 Group Study intervals across 8 rooms and 1,104 Smart Room intervals across 6 rooms) parsed through `study_room_libcal` and imported via the Flask CLI, producing 9 claims for an active test watch on the first cycle and 0 duplicates on the next cycle.

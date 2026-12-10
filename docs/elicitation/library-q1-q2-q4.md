@@ -34,12 +34,12 @@
 
 ## Reply summary (de-identified)
 
-On December 9, 2026, the project team reported that McDermott Library permits read-only polling of the public room grid for this undergraduate project. The team chose a 90-second interval, a shared ceiling of 15 requests per rolling minute and the library's published opening hours. The first schedule covers finals through December 16. [Worker settings and live check](../availability-worker.md)
+On December 9, 2026, the project team reported that McDermott Library permits read-only polling of the public room grid for this undergraduate project. The team uses the library's published opening hours and the project's shared limit of 20 requests per rolling minute. The first schedule covers finals through December 16. [Worker settings and live check](../availability-worker.md)
 
 | Question | Answer in brief | Effect on requirements / design |
 | --- | --- | --- |
 | Q1 | Pending | Confirms or changes A1, FR-03, ADR-02 |
-| Q2 | The team reports permission for project polling. | Operate within the team's 15-request cap and honor upstream backoff (A2, QR-05). |
+| Q2 | The team reports permission for project polling. | Stay within the project's 20-request cap and honor upstream backoff (A2, QR-05). |
 | Q4 | Pending | Fixes the meaning of "bookable" (section 1.3); FR-04, A6 |
 
 ## Follow-up

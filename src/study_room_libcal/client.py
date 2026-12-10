@@ -1165,6 +1165,19 @@ class AvailabilityScraper:
 
         return self._commit_snapshot(snapshot)
 
+    def _poll_date_ranges(
+        self, target_dates: Sequence[date] | None,
+    ) -> tuple[tuple[date, date] | None, ...]:
+        if self._config.slots_format == "libcal-grid":
+            return _grid_date_ranges(target_dates)
+        return (None,)
+
+    def poll_request_count(
+        self, target_dates: Sequence[date], *, needs_catalogue: bool,
+    ) -> int:
+        """Count the requests needed for a complete read of the requested dates."""
+        return len(self._poll_date_ranges(target_dates)) + needs_catalogue
+
     def poll_live(
         self,
         *,
@@ -1180,11 +1193,7 @@ class AvailabilityScraper:
 
         try:
             slots_url, page_url = self._live_urls(resolved_rooms is None)
-            date_ranges = (
-                _grid_date_ranges(target_dates)
-                if self._config.slots_format == "libcal-grid"
-                else (None,)
-            )
+            date_ranges = self._poll_date_ranges(target_dates)
             validated_headers = validate_request_headers(headers)
             if resolved_rooms is None:
                 assert page_url is not None

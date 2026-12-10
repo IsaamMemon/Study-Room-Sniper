@@ -446,24 +446,91 @@ class WebAppTests(unittest.TestCase):
     def test_availability_filters_and_dates_use_the_same_read(self) -> None:
         self._seed_live_snapshot_and_claim()
         self._sign_in_student(self.client, "alice123", "alice123@utdallas.edu")
-        with patch.object(
-            self.repo,
-            "list_latest_available_slots",
-            wraps=self.repo.list_latest_available_slots,
-        ) as list_slots:
+        with (
+            patch.object(
+                self.repo, "list_latest_available_slots", wraps=self.repo.list_latest_available_slots,
+            ) as list_slots,
+            patch.object(self.repo, "list_rooms", side_effect=AssertionError("Rooms must use the same snapshot")),
+        ):
             response = self.client.get(
                 "/availability",
                 query_string={"target_date": self.tomorrow.isoformat(), "min_group_size": 6},
             )
         self.assertEqual(response.status_code, 200)
         self.assertIn("Upcoming free slots (2)", response.get_data(as_text=True))
-        list_slots.assert_called_once()
+        list_slots.assert_called_once_with(include_rooms=True)
 
-    def test_only_live_availability_includes_the_local_refresh_script(self) -> None:
+    def test_availability_revision_is_authenticated_and_reads_metadata_only(self) -> None:
+        path = "/availability/revision"
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self._sign_in_student(self.client, "alice123", "alice123@utdallas.edu")
+        with (
+            patch.object(self.repo, "list_latest_available_slots", side_effect=AssertionError),
+            patch.object(self.repo, "list_rooms", side_effect=AssertionError),
+        ):
+            empty = self.client.get(path)
+            self.assertEqual(empty.status_code, 200)
+            self.assertEqual(empty.headers["Cache-Control"], "private, no-store")
+            self.assertEqual(empty.json["revision"], "")
+            self.assertFalse(empty.json["is_live"])
+
+            run_fixture_cycle(self.repo)
+            fixture = self.client.get(path).json
+            self.assertTrue(fixture["revision"])
+            self.assertFalse(fixture["is_live"])
+
+            self._seed_live_snapshot_and_claim()
+            live = self.client.get(path).json
+            self.assertNotEqual(live["revision"], fixture["revision"])
+            self.assertTrue(live["is_live"])
+            self.assertEqual(self.client.get(path).json["revision"], live["revision"])
+
+    def test_availability_version_covers_dallas_midnight_and_unfiltered_slot_expiry(self) -> None:
+        self._seed_live_snapshot_and_claim()
+        self._sign_in_student(self.client, "alice123", "alice123@utdallas.edu")
+        before = datetime.combine(self.today, time(23, 59, 59), CAMPUS_ZONE)
+        after = datetime.combine(self.tomorrow, time(), CAMPUS_ZONE)
+        earliest_slot = datetime.combine(self.tomorrow, time(11), CAMPUS_ZONE)
+        with patch("study_room_sniper.web.datetime", wraps=datetime) as clock:
+            clock.now.return_value = before
+            html = self.client.get("/availability?min_group_size=6").get_data(as_text=True)
+            before_midnight = self.client.get("/availability/revision").json
+            clock.now.return_value = after
+            after_midnight = self.client.get("/availability/revision").json
+
+        self.assertIn("Upcoming free slots (2)", html)
+        self.assertIn(f'data-revision="{before_midnight["revision"]}"', html)
+        self.assertIn(f'data-next-slot-start="{earliest_slot.timestamp()}"', html)
+        self.assertIn(f'data-campus-date="{self.today.isoformat()}"', html)
+        self.assertEqual(before_midnight["revision"], after_midnight["revision"])
+        self.assertEqual(after_midnight["campus_date"], self.tomorrow.isoformat())
+        self.assertEqual(after_midnight["now"], after.timestamp())
+
+    def test_identical_availability_checks_offer_fresh_time_with_the_same_content_version(self) -> None:
+        self._sign_in_student(self.client, "alice123", "alice123@utdallas.edu")
+        self._seed_live_snapshot_and_claim()
+        first = self.client.get("/availability/revision").json
+        self._seed_live_snapshot_and_claim()
+        second = self.client.get("/availability/revision").json
+        html = self.client.get("/availability").get_data(as_text=True)
+
+        self.assertNotEqual(first["revision"], second["revision"])
+        self.assertNotEqual(first["checked_at"], second["checked_at"])
+        self.assertTrue(first["content_version"])
+        self.assertEqual(first["content_version"], second["content_version"])
+        self.assertIn(f'data-revision="{second["revision"]}"', html)
+        self.assertIn(f'data-content-version="{second["content_version"]}"', html)
+        self.assertIn(
+            f'<time id="availability-checked-at" datetime="{second["checked_at"]}">'
+            f'{second["checked_at_display"]}</time>',
+            html,
+        )
+
+    def test_live_and_empty_availability_include_the_local_refresh_script(self) -> None:
         self._sign_in_student(self.client, "alice123", "alice123@utdallas.edu")
         empty = self.client.get("/availability").get_data(as_text=True)
-        self.assertNotIn('id="refresh-openings"', empty)
-        self.assertNotIn("availability.js", empty)
+        self.assertIn('id="refresh-openings"', empty)
+        self.assertIn("availability.js", empty)
 
         run_fixture_cycle(self.repo)
         fixture = self.client.get("/availability").get_data(as_text=True)
@@ -474,6 +541,7 @@ class WebAppTests(unittest.TestCase):
         self._seed_live_snapshot_and_claim()
         live = self.client.get("/availability").get_data(as_text=True)
         self.assertIn('id="refresh-openings" type="checkbox" checked', live)
+        self.assertIn('data-revision-url="/availability/revision"', live)
         self.assertIn('id="refresh-status" role="status"', live)
         for section in ("snapshot-status", "open-slots", "active-rooms"):
             self.assertIn(f'id="{section}"', live)
@@ -482,6 +550,19 @@ class WebAppTests(unittest.TestCase):
         with self.app.test_client().get(script.group(1)) as resource:
             self.assertEqual(resource.status_code, 200)
             self.assertIn("javascript", resource.mimetype)
+
+    def test_stale_live_snapshot_is_marked_without_changing_revision(self) -> None:
+        self._seed_live_snapshot_and_claim()
+        self._sign_in_student(self.client, "alice123", "alice123@utdallas.edu")
+        before = self.client.get("/availability/revision").json
+        self.assertNotIn("stale", before)
+        with patch("study_room_sniper.web.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.now(CAMPUS_ZONE) + timedelta(minutes=3)
+            after = self.client.get("/availability/revision").json
+            page = self.client.get("/availability").get_data(as_text=True)
+        self.assertTrue(after["stale"])
+        self.assertEqual(before["revision"], after["revision"])
+        self.assertIn("No live check has completed in the last two minutes.", page)
 
     def test_overnight_slot_displays_end_date_without_an_invalid_watch_link(self) -> None:
         observed = datetime.now(timezone.utc)
@@ -627,6 +708,7 @@ class WebAppTests(unittest.TestCase):
         expected_app_routes = {
             "/",
             "/availability",
+            "/availability/revision",
             "/demo/sign-in",
             "/demo/operator",
             "/demo/sign-out",
@@ -639,6 +721,7 @@ class WebAppTests(unittest.TestCase):
             "/web/static/<path:filename>",
         }
         self.assertTrue(set(routes).issubset(expected_app_routes), f"Unexpected routes: {set(routes) - expected_app_routes}")
+        self.assertEqual(routes["/availability/revision"], {"GET", "HEAD", "OPTIONS"})
         for rule in routes:
             self.assertFalse(
                 re.search(r"(reserve|pre-create|booking|libcal)", rule, re.IGNORECASE),

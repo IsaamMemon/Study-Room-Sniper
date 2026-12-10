@@ -2,7 +2,7 @@
 
 Study Room Sniper helps UT Dallas students find an open study room at Eugene McDermott Library. A student can save a date, time window and minimum group size (UC-01, FR-01). When the reader confirms a matching opening, the app groups the matches into one alert with LibCal booking links (UC-02, FR-04 through FR-07). Students complete reservations on LibCal (CON-02).
 
-The Flask app and the availability worker share one SQLite database (ADR-01). The local demo uses demo sign-in and prints simulated emails. Campus NetID sign-in and recurring library polling depend on decisions from OIT and the library (Q1 through Q3).
+The Flask app and the availability worker share one SQLite database (ADR-01). The worker reads the public LibCal calendar for the live demo. Students use demo sign-in, and the app simulates email alerts. Campus NetID sign-in and real email delivery are deferred.
 
 See the [P1 requirements proposal (PDF)](docs/Study_Room_Sniper_P1.pdf) and the [P2 analysis and design report (PDF)](docs/Study_Room_Sniper_P2.pdf) for the baseline specifications.
 
@@ -62,7 +62,7 @@ SRS_DATABASE=src/instance/fixture-demo.sqlite .venv/bin/python -m flask --app ru
 
 The web app and worker use `SRS_DATABASE` first, then `STUDY_ROOM_SNIPER_DB`. With neither set, they use `src/instance/study-room-sniper.sqlite`.
 
-See the [availability worker guide](docs/availability-worker.md) for live reads, opening windows (FR-03), the shared request budget (QR-05) and operator health (UC-04, FR-14).
+For a live demo, configure a separate SQLite database and use the same `SRS_DATABASE` value for the web app and worker. The worker targets a live read every 30 seconds during the configured library hours. When the calendar tab is visible, it checks for updates every four seconds. [Worker setup and live test results](docs/availability-worker.md)
 
 ## Verification checks
 

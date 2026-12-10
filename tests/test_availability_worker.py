@@ -184,8 +184,8 @@ class WorkerCommandTests(unittest.TestCase):
         example_path = Path(__file__).resolve().parents[1] / "availability-config.example.json"
         self.assertTrue(example_path.is_file())
         parsed = json.loads(example_path.read_text(encoding="utf-8"))
-        self.assertLess(parsed["requests_per_minute"], 20)
-        self.assertEqual(parsed["requests_per_minute"], 15)
+        self.assertEqual(parsed["requests_per_minute"], 20)
+        self.assertEqual(parsed["interval_seconds"], 30)
         self.assertEqual(len(parsed["sources"]), 3)
         self.assertEqual([len(src["room_ids"]) for src in parsed["sources"]], [9, 6, 1])
         all_rooms = {rid for src in parsed["sources"] for rid in src["room_ids"]}
@@ -368,6 +368,24 @@ class WorkerCommandTests(unittest.TestCase):
             health = self.repository.health_summary()
             self.assertEqual(health["last_live_success_at"], last_complete)
             self.assertEqual(health["live_failures_last_hour"], 1)
+
+    def test_preflight_deferral_leaves_no_failed_cycle(self):
+        from study_room_sniper.availability.reader import LiveAvailabilityReader, LivePollDeferred
+
+        now = datetime.now(timezone.utc)
+        self.config["open_windows"] = [{
+            "opens": (now - timedelta(seconds=1)).isoformat(),
+            "closes": (now + timedelta(minutes=2)).isoformat(),
+        }]
+        with patch.object(LiveAvailabilityReader, "preflight", side_effect=LivePollDeferred(
+            "Wait for a complete read", retry_after_seconds=12,
+        )), patch("urllib.request.OpenerDirector.open") as request:
+            result = self.invoke_worker("--once")
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("deferred for 12 seconds", result.output)
+        request.assert_not_called()
+        with transaction(self.repository.path, immediate=False) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM read_cycles").fetchone()[0], 0)
 
     def test_three_request_budget_waits_for_fresh_catalogue_confirmation(self):
         now = datetime.now(timezone.utc)

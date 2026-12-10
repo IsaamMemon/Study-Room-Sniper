@@ -6,6 +6,8 @@ from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
+from hashlib import sha256
+import json
 import sqlite3
 from typing import Any, Protocol, TextIO
 
@@ -13,7 +15,7 @@ from .alerts import ConsoleEmailSink, build_email
 from .alerts.dispatcher import EmailMessage
 from .availability import find_matches
 from .availability.fixtures import load_cycle_snapshot
-from .availability.reader import LiveAvailabilityReader, LiveConfirmation, SlotKey, slot_key
+from .availability.reader import LiveAvailabilityReader, LiveConfirmation, LivePollDeferred, SlotKey, slot_key
 from .campus_time import CAMPUS_ZONE, as_utc, utc_stamp
 from .db import Repository, connect, get_db, transaction
 
@@ -64,22 +66,34 @@ def _active_watches(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     )]
 
 
-def _unclaimed_matches(
-    conn: sqlite3.Connection, watch_id: int, matches: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    if not matches:
-        return []
+def _existing_items(conn: sqlite3.Connection, watch_id: int) -> dict[SlotKey, sqlite3.Row]:
     # Older database rows may use a Dallas wall time or a different UTC offset.
-    claimed = {
-        (row["source_room_id"], utc_stamp(row["slot_start"]), utc_stamp(row["slot_end"]))
-        for row in conn.execute(
-            """SELECT rooms.source_room_id, alert_items.slot_start, alert_items.slot_end
-               FROM alert_items JOIN rooms ON rooms.id = alert_items.room_id
-               WHERE alert_items.watch_id = ?""",
-            (watch_id,),
-        )
-    }
-    return [match for match in matches if slot_key(match) not in claimed]
+    items = {}
+    for row in conn.execute(
+        """SELECT ai.id, r.source_room_id, ai.slot_start, ai.slot_end,
+                  lrc.read_cycle_id IS NOT NULL AS is_live
+           FROM alert_items ai
+           JOIN rooms r ON r.id = ai.room_id
+           JOIN alerts a ON a.id = ai.alert_id
+           LEFT JOIN live_read_cycles lrc ON lrc.read_cycle_id = a.read_cycle_id
+           WHERE ai.watch_id = ?""",
+        (watch_id,),
+    ):
+        key = row["source_room_id"], utc_stamp(row["slot_start"]), utc_stamp(row["slot_end"])
+        if key not in items or row["is_live"]:
+            items[key] = row
+    return items
+
+
+def _unclaimed_matches(
+    matches: list[dict[str, Any]], existing: dict[SlotKey, sqlite3.Row], *, is_live: bool
+) -> list[dict[str, Any]]:
+    result = []
+    for match in matches:
+        previous = existing.get(slot_key(match))
+        if previous is None or (is_live and not previous["is_live"]):
+            result.append(match)
+    return result
 
 
 def _candidates(
@@ -89,6 +103,7 @@ def _candidates(
     slots: list[dict[str, Any]],
     *,
     starts_after: datetime | None = None,
+    is_live: bool = False,
 ) -> dict[int, list[dict[str, Any]]]:
     slots_by_date: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for slot in slots:
@@ -97,12 +112,14 @@ def _candidates(
             continue
         local_date = start.astimezone(CAMPUS_ZONE).date()
         slots_by_date[local_date.isoformat()].append(slot)
-    return {
-        watch["id"]: _unclaimed_matches(
-            conn, watch["id"], find_matches(watch, slots_by_date[watch["target_date"]], rooms)
-        )
-        for watch in watches if watch["email_enabled"]
-    }
+    candidates = {}
+    for watch in watches:
+        if not watch["email_enabled"]:
+            continue
+        matches = find_matches(watch, slots_by_date[watch["target_date"]], rooms)
+        existing = _existing_items(conn, watch["id"]) if matches else {}
+        candidates[watch["id"]] = _unclaimed_matches(matches, existing, is_live=is_live)
+    return candidates
 
 
 def _save_snapshot(
@@ -149,15 +166,19 @@ def _claim_matches(
     watches: list[dict[str, Any]],
     room_ids: dict[str, int],
     candidates: dict[int, list[dict[str, Any]]],
+    *,
+    is_live: bool = False,
 ) -> tuple[dict[int, AlertBatch], int]:
     grouped: dict[int, AlertBatch] = {}
     alert_ids: dict[int, int] = {}
     claimed_items = 0
     for watch in watches:
-        if not watch["email_enabled"]:
-            continue
         watch_id = watch["id"]
-        novel = _unclaimed_matches(conn, watch_id, candidates.get(watch_id, []))
+        matches = candidates.get(watch_id, [])
+        if not watch["email_enabled"] or not matches:
+            continue
+        existing = _existing_items(conn, watch_id)
+        novel = _unclaimed_matches(matches, existing, is_live=is_live)
         if not novel:
             continue
         student_id = watch["student_id"]
@@ -170,11 +191,21 @@ def _claim_matches(
 
         for match in novel:
             room_id, start, end = slot_key(match)
-            conn.execute(
-                """INSERT INTO alert_items (alert_id, watch_id, room_id, slot_start, slot_end, state)
-                   VALUES (?, ?, ?, ?, ?, 'claimed')""",
-                (alert_ids[student_id], watch_id, room_ids[room_id], start, end),
-            )
+            previous = existing.get((room_id, start, end))
+            if previous is None:
+                conn.execute(
+                    """INSERT INTO alert_items (alert_id, watch_id, room_id, slot_start, slot_end, state)
+                       VALUES (?, ?, ?, ?, ?, 'claimed')""",
+                    (alert_ids[student_id], watch_id, room_ids[room_id], start, end),
+                )
+            else:
+                # A confirmed live opening replaces the sample claim for the same slot.
+                conn.execute(
+                    """UPDATE alert_items SET alert_id = ?, state = 'claimed',
+                           created_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                       WHERE id = ?""",
+                    (alert_ids[student_id], previous["id"]),
+                )
             grouped[student_id].slots.setdefault((room_id, start, end), match)
             claimed_items += 1
     return grouped, claimed_items
@@ -189,8 +220,20 @@ def _finish_cycle(
     candidates: dict[int, list[dict[str, Any]]] | None = None,
     confirmation: LiveConfirmation | None = None,
 ) -> tuple[dict[int, AlertBatch], int, int]:
+    # This revision follows what the availability page can display, independent
+    # of the read timestamp, grid row ordering, and changes to already booked slots.
+    inventory = sorted(
+        (room["source_room_id"], room["name"], room["capacity"])
+        for room in rooms if room["active"]
+    )
+    active_room_ids = {room_id for room_id, _, _ in inventory}
+    openings = sorted(slot_key(slot) for slot in slots if slot["is_free"] and slot["room_id"] in active_room_ids)
+    version = sha256(json.dumps([inventory, openings], separators=(",", ":")).encode()).hexdigest()
     with transaction(repo.path) as conn:
         room_ids = _save_snapshot(conn, cycle_id, rooms, slots)
+        conn.execute(
+            "INSERT INTO availability_content (read_cycle_id, version) VALUES (?, ?)", (cycle_id, version),
+        )
         # Check watch status again after the network reads and claim under the same write lock.
         watches = _active_watches(conn)
         if candidates is None:
@@ -203,7 +246,9 @@ def _finish_cycle(
                 watch_id: [match for match in matches if slot_key(match) in eligible_keys]
                 for watch_id, matches in candidates.items()
             }
-        grouped, claimed_items = _claim_matches(conn, cycle_id, watches, room_ids, candidates)
+        grouped, claimed_items = _claim_matches(
+            conn, cycle_id, watches, room_ids, candidates, is_live=confirmation is not None,
+        )
         if confirmation is not None:
             conn.execute(
                 """DELETE FROM availability_slots
@@ -227,10 +272,10 @@ def _finish_cycle(
 def _simulate_dispatch(
     batches: dict[int, AlertBatch], sink: EmailSink | None, *, is_live: bool
 ) -> None:
+    if sink is None:
+        return
     for batch in batches.values():
-        message = build_email(batch.email, batch.slots.values(), is_live=is_live)
-        if sink is not None:
-            sink.send(message)
+        sink.send(build_email(batch.email, batch.slots.values(), is_live=is_live))
 
 
 def run_fixture_cycle(
@@ -265,34 +310,52 @@ def run_live_cycle(
     """Read LibCal, confirm novel matches, then persist and simulate alert batches."""
     repo = repository
     repo.expire_due_watches()
+    with closing(connect(repo.path)) as conn:
+        watches = _active_watches(conn)
+    today = datetime.now(CAMPUS_ZONE).date()
+    latest = min(
+        today + timedelta(days=7),
+        max(today, max((date.fromisoformat(watch["target_date"]) for watch in watches), default=today)),
+    )
+    target_dates = tuple(today + timedelta(days=offset) for offset in range((latest - today).days + 1))
+    reader.preflight(target_dates)
     cycle_id = _start_cycle(repo, reader.rooms_expected, live=True)
     try:
-        with closing(connect(repo.path)) as conn:
-            watches = _active_watches(conn)
-        today = datetime.now(CAMPUS_ZONE).date()
-        latest = min(
-            today + timedelta(days=7),
-            max(today, max((date.fromisoformat(watch["target_date"]) for watch in watches), default=today)),
-        )
-        target_dates = tuple(today + timedelta(days=offset) for offset in range((latest - today).days + 1))
         snapshot = reader.read(target_dates)
         with closing(connect(repo.path)) as conn:
             candidates = _candidates(
-                conn, watches, snapshot.rooms, snapshot.slots, starts_after=datetime.now(timezone.utc)
+                conn, watches, snapshot.rooms, snapshot.slots, starts_after=datetime.now(timezone.utc),
+                is_live=True,
             )
         keys = {slot_key(match) for matches in candidates.values() for match in matches}
         confirmation = reader.confirm(snapshot, keys) if keys else LiveConfirmation(frozenset())
         withdrawn = confirmation.withdrawn_room_ids
+        capacities = confirmation.capacities
         rooms = [room for room in snapshot.rooms if room["source_room_id"] not in withdrawn]
         slots = [
             {**slot, "is_free": False} if slot_key(slot) in confirmation.unavailable else slot
             for slot in snapshot.slots
             if slot["room_id"] not in withdrawn
         ]
+        if any(capacities.get(room["source_room_id"], room["capacity"]) != room["capacity"] for room in rooms):
+            rooms = [
+                {**room, "capacity": capacities.get(room["source_room_id"], room["capacity"])}
+                for room in rooms
+            ]
+            with closing(connect(repo.path)) as conn:
+                candidates = _candidates(
+                    conn, watches, rooms, slots, starts_after=datetime.now(timezone.utc), is_live=True,
+                )
         grouped, claimed_items, _ = _finish_cycle(
             repo, cycle_id, rooms, slots,
             candidates=candidates, confirmation=confirmation,
         )
+    except LivePollDeferred:
+        # The catalogue cache can expire between preflight and starting the sweep.
+        # This second admission check still runs before any requests.
+        with transaction(repo.path) as conn:
+            conn.execute("DELETE FROM read_cycles WHERE id = ?", (cycle_id,))
+        raise
     except Exception as exc:
         _fail_cycle(repo, cycle_id, exc)
         raise
@@ -301,7 +364,7 @@ def run_live_cycle(
         "cycle_id": cycle_id,
         "source": "live LibCal",
         "rooms_read": len(rooms),
-        "slots_observed": len(snapshot.slots),
+        "slots_observed": len(slots),
         "active_watches_checked": len(watches),
         "candidate_slots": len(keys),
         "confirmed_slots": len(confirmation.confirmed),

@@ -1,7 +1,7 @@
 {
   "approval_reference": "REPLACE_WITH_LIBRARY_APPROVAL",
-  "requests_per_minute": 15,
-  "interval_seconds": 90,
+  "requests_per_minute": 20,
+  "interval_seconds": 30,
   "open_windows": [
     {
       "opens": "2026-12-09T07:00:00-06:00",

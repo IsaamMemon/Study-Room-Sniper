@@ -18,11 +18,12 @@ from study_room_libcal import (
     HttpResponse,
     LiveSourceConfig,
     RateLimitError,
+    RollingRateLimiter,
     Room,
     Slot,
 )
 from study_room_sniper import create_app
-from study_room_sniper.availability.reader import LiveAvailabilityReader
+from study_room_sniper.availability.reader import LiveAvailabilityReader, LivePollDeferred
 from study_room_sniper.campus_time import CAMPUS_ZONE, utc_stamp
 from study_room_sniper.cycles import run_fixture_cycle, run_live_cycle
 from study_room_sniper.db import DEFAULT_DB_PATH, Repository, connect, database_path, transaction
@@ -153,6 +154,24 @@ class LiveCycleTests(unittest.TestCase):
         self.assertEqual(len(scraper.confirmations), 2)
         self.assertEqual(self.rows("SELECT COUNT(*) FROM alert_items"), [(4,)])
         self.assertEqual(self.rows("SELECT DISTINCT read_cycle_id FROM availability_slots"), [(third["cycle_id"],)])
+
+    def test_repeated_reads_preserve_content_version_until_displayed_openings_change(self):
+        busy = self.make_slot(self.room, time(14, 30), time(15), free=False)
+        scraper = self.make_scraper((self.room,), (self.slot, busy))
+        reader = LiveAvailabilityReader(((scraper, 1),))
+        run_live_cycle(self.repo, reader)
+        first = self.repo.latest_availability_revision()
+        scraper.snapshot = replace(scraper.snapshot, slots=(self.slot,))
+        run_live_cycle(self.repo, reader)
+        second = self.repo.latest_availability_revision()
+        self.assertNotEqual(first["revision"], second["revision"])
+        self.assertTrue(first["content_version"])
+        self.assertEqual(first["content_version"], second["content_version"])
+        self.assertEqual(self.repo.list_latest_available_slots()["content_version"], second["content_version"])
+        scraper.snapshot = replace(scraper.snapshot, slots=())
+        run_live_cycle(self.repo, reader)
+        changed = self.repo.latest_availability_revision()
+        self.assertNotEqual(changed["content_version"], second["content_version"])
 
     def test_incomplete_discovery_preserves_previous_live_snapshot_and_fixture_history(self):
         self.add_watch()
@@ -592,6 +611,80 @@ class LiveCycleTests(unittest.TestCase):
         self.assertEqual(scraper.reads[0][-1], self.today + timedelta(days=7))
         self.assertEqual(len(scraper.reads[0]), 8)
 
+    def test_complete_sweep_preflight_uses_the_shared_budget_without_charging_requests(self):
+        now = 100.0
+        limiter = RollingRateLimiter(6, clock=lambda: now)
+        requests = []
+
+        def scraper_for(room_id):
+            def catalogue(*_):
+                requests.append((room_id, "catalogue"))
+                script = (
+                    f'<script>resources.push({{eid:{room_id},lid:11,gid:{room_id},'
+                    f'capacity:6,title:"Room {room_id}",url:"/space/{room_id}"}});</script>'
+                )
+                return HttpResponse(200, {"Content-Type": "text/html"}, script.encode())
+
+            def grid(*_):
+                requests.append((room_id, "grid"))
+                return HttpResponse(200, {"Content-Type": "application/json"}, b'{"slots":[]}')
+
+            return AvailabilityScraper(
+                LiveSourceConfig(
+                    enabled=True,
+                    library_approved=True,
+                    page_url=f"https://libcal.utdallas.edu/spaces?lid=11&gid={room_id}",
+                    slots_url="https://libcal.utdallas.edu/spaces/availability/grid",
+                    slots_format="libcal-grid",
+                    expected_room_ids=(room_id,),
+                    max_requests_per_minute=6,
+                ),
+                limiter=limiter, campus_tz=CAMPUS_ZONE, transport=catalogue, grid_transport=grid,
+            )
+
+        scraper_a, scraper_b = scraper_for(101), scraper_for(102)
+        reader = LiveAvailabilityReader(
+            ((scraper_a, 1), (scraper_b, 1)),
+            room_cache_ttl_seconds=120,
+            monotonic_clock=lambda: now,
+        )
+        all_dates = (self.target, self.target + timedelta(days=7))
+
+        limiter.acquire_or_raise()
+        for attempt in (reader.preflight, reader.read):
+            with self.assertRaises(LivePollDeferred) as raised:
+                attempt(all_dates)
+            self.assertEqual(raised.exception.retry_after_seconds, 60)
+        self.assertEqual(requests, [])
+        self.assertEqual(limiter.current_count(), 1)
+
+        now += 60
+        reader.preflight(all_dates)
+        self.assertEqual(limiter.current_count(), 0)
+        reader.read(all_dates)
+        self.assertEqual(requests, [
+            (101, "catalogue"), (101, "grid"), (101, "grid"),
+            (102, "catalogue"), (102, "grid"), (102, "grid"),
+        ])
+
+        now += 60
+        requests.clear()
+        reader.read(all_dates)
+        reader.read((self.target,))
+        self.assertEqual(requests, [
+            (101, "grid"), (101, "grid"), (102, "grid"), (102, "grid"),
+            (101, "grid"), (102, "grid"),
+        ])
+        self.assertEqual(limiter.current_count(), 6)
+
+        limiter.apply_cooldown(120.0)
+        now += 60
+        with self.assertRaises(LivePollDeferred) as raised:
+            reader.read((self.target,))
+        self.assertEqual(raised.exception.retry_after_seconds, 60)
+        self.assertEqual(len(requests), 6)
+        self.assertEqual(limiter.current_count(), 0)
+
     def test_live_availability_reader_room_cache_hits_and_invalidates_on_errors(self):
         get_calls = 0
         post_calls = 0
@@ -766,6 +859,55 @@ class LiveCycleTests(unittest.TestCase):
             [("25197", 1), ("25205", 1), ("25207", 1)],
         )
 
+    def test_confirmed_grid_slot_respects_the_fresh_room_capacity(self):
+        self.add_watch(size=5)
+        capacity = 6
+        catalogue_reads = []
+        slot_body = json.dumps({"slots": [{
+            "itemId": self.room.room_id,
+            "start": self.slot.start.isoformat(),
+            "end": self.slot.end.isoformat(),
+        }]}).encode()
+
+        def catalogue(*_):
+            catalogue_reads.append(capacity)
+            body = (
+                f'<script>resources.push({{eid:101,lid:11,gid:21,capacity:{capacity},'
+                'title:"Test Room A",url:"/space/101"});</script>'
+            ).encode()
+            return HttpResponse(200, {"Content-Type": "text/html"}, body)
+
+        def grid(*_):
+            nonlocal capacity
+            capacity = 2
+            return HttpResponse(200, {"Content-Type": "application/json"}, slot_body)
+
+        scraper = AvailabilityScraper(
+            LiveSourceConfig(
+                enabled=True,
+                library_approved=True,
+                page_url="https://libcal.utdallas.edu/spaces?lid=11&gid=21",
+                slots_url="https://libcal.utdallas.edu/spaces/availability/grid",
+                slots_format="libcal-grid",
+                expected_room_ids=(101,),
+                allow_known_room_toggles=True,
+            ),
+            campus_tz=CAMPUS_ZONE, transport=catalogue, grid_transport=grid,
+        )
+        reader = LiveAvailabilityReader(((scraper, 1),))
+        result = run_live_cycle(self.repo, reader, sink=self.sink)
+
+        self.assertEqual(result["candidate_slots"], 1)
+        self.assertEqual(result["confirmed_slots"], 1)
+        self.assertEqual(result["watch_slot_items_claimed"], 0)
+        self.assertEqual(self.sink.messages, [])
+        self.assertEqual([slot["capacity"] for slot in self.repo.list_latest_available_slots()["slots"]], [2])
+        self.assertEqual(self.repo.list_latest_available_slots(min_capacity=5)["slots"], [])
+
+        next_result = run_live_cycle(self.repo, reader, sink=self.sink)
+        self.assertEqual(next_result["candidate_slots"], 0)
+        self.assertEqual(catalogue_reads, [6, 2])
+
     def test_toggle_confirmation_discards_unpublished_room_with_free_grid_row(self):
         self.add_watch()
         rooms = (self.room, replace(self.other_room, lid=self.room.lid, gid=self.room.gid))
@@ -820,4 +962,4 @@ class LiveCycleTests(unittest.TestCase):
 
         next_result = run_live_cycle(self.repo, reader, sink=self.sink)
         self.assertEqual(next_result["candidate_slots"], 0)
-        self.assertEqual(catalogue_reads, [2, 1, 1])
+        self.assertEqual(catalogue_reads, [2, 1])

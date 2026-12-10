@@ -25,6 +25,7 @@ class ActiveWatchLimitReached(Exception):
 
 _BUILDING_ZONE_RE = re.compile(r"\b(MC\s+\d+(?:\.\d+)?)\b")
 _MIN_UTC = datetime.min.replace(tzinfo=timezone.utc)
+_CYCLE_STAMP_GLOB = "????-??-??T??:??:??.??????Z"
 
 
 def _sort_instant(value: object) -> datetime:
@@ -34,6 +35,47 @@ def _sort_instant(value: object) -> datetime:
         return as_utc(str(value))
     except (TypeError, ValueError):
         return _MIN_UTC
+
+
+def _latest_completed_at(connection: sqlite3.Connection) -> sqlite3.Row | None:
+    # Use the completion index for normal cycle stamps and compare older formats
+    # as Dallas-aware instants. Legacy rows are indexed separately.
+    latest = connection.execute(
+        f"""SELECT id, completed_at FROM read_cycles
+            WHERE status = 'succeeded' AND completed_at GLOB '{_CYCLE_STAMP_GLOB}'
+            ORDER BY completed_at DESC, id DESC LIMIT 1"""
+    ).fetchone()
+    if latest is not None and _sort_instant(latest["completed_at"]) == _MIN_UTC:
+        candidates = connection.execute(
+            "SELECT id, completed_at FROM read_cycles WHERE status = 'succeeded'"
+        ).fetchall()
+    else:
+        candidates = connection.execute(
+            f"""SELECT id, completed_at FROM read_cycles INDEXED BY idx_read_cycles_legacy_stamp
+                WHERE status = 'succeeded'
+                  AND (completed_at NOT GLOB '{_CYCLE_STAMP_GLOB}' OR completed_at IS NULL)"""
+        ).fetchall()
+        if latest is not None:
+            candidates.append(latest)
+    return max(candidates, key=lambda row: (_sort_instant(row["completed_at"]), row["id"]), default=None)
+
+
+def _availability_revision(connection: sqlite3.Connection) -> dict[str, object]:
+    row = _latest_completed_at(connection)
+    if row is None:
+        return {"checked_at": None, "revision": None, "is_live": False, "content_version": None}
+    metadata = connection.execute(
+        """SELECT l.read_cycle_id IS NOT NULL AS is_live, a.version
+           FROM read_cycles c
+           LEFT JOIN live_read_cycles l ON l.read_cycle_id = c.id
+           LEFT JOIN availability_content a ON a.read_cycle_id = c.id
+           WHERE c.id = ?""",
+        (row["id"],),
+    ).fetchone()
+    return {
+        "checked_at": row["completed_at"], "revision": row["id"],
+        "is_live": bool(metadata["is_live"]), "content_version": metadata["version"],
+    }
 
 
 def _booking_url(source_room_id: str) -> str | None:
@@ -49,6 +91,26 @@ def _twelve_hour(dt: datetime) -> str:
 def _building_zone(room_name: str) -> str | None:
     match = _BUILDING_ZONE_RE.search(room_name)
     return match.group(1) if match is not None else None
+
+
+def _room_catalogue(connection: sqlite3.Connection) -> list[dict[str, object]]:
+    rows = connection.execute(
+        """SELECT id, source_room_id, name, capacity
+           FROM rooms
+           WHERE active = 1
+           ORDER BY name ASC, id ASC"""
+    ).fetchall()
+    return [
+        {
+            "id": int(row["id"]),
+            "source_room_id": row["source_room_id"],
+            "name": row["name"],
+            "capacity": int(row["capacity"]),
+            "building_zone": _building_zone(row["name"]),
+            "booking_url": _booking_url(row["source_room_id"]),
+        }
+        for row in rows
+    ]
 
 
 def database_path(path: str | os.PathLike[str] | None = None) -> str:
@@ -252,64 +314,47 @@ class Repository:
     def list_rooms(self) -> list[dict[str, object]]:
         """Return active rooms ordered by name with derived booking URLs."""
         with closing(connect(self.path)) as conn:
-            rows = conn.execute(
-                """SELECT id, source_room_id, name, capacity
-                   FROM rooms
-                   WHERE active = 1
-                   ORDER BY name ASC, id ASC"""
-            ).fetchall()
-        return [
-            {
-                "id": int(row["id"]),
-                "source_room_id": row["source_room_id"],
-                "name": row["name"],
-                "capacity": int(row["capacity"]),
-                "building_zone": _building_zone(row["name"]),
-                "booking_url": _booking_url(row["source_room_id"]),
-            }
-            for row in rows
-        ]
+            return _room_catalogue(conn)
+
+    def latest_availability_revision(self) -> dict[str, object]:
+        """Read the latest successful cycle metadata without loading its slots."""
+        with transaction(self.path, immediate=False) as conn:
+            return _availability_revision(conn)
+
+    def list_availability_page(self) -> dict[str, object]:
+        """Return room inventory and openings from one read transaction."""
+        return self.list_latest_available_slots(include_rooms=True)
 
     def list_latest_available_slots(
         self,
         *,
         target_date: str | None = None,
         min_capacity: int = 1,
+        include_rooms: bool = False,
     ) -> dict[str, object]:
         """Return upcoming free slots in active rooms from the latest succeeded cycle."""
         # A live commit can prune the previous slot rows between these queries.
         with transaction(self.path, immediate=False) as conn:
-            succeeded_cycles = conn.execute(
-                """SELECT rc.id, rc.completed_at,
-                          CASE WHEN lrc.read_cycle_id IS NOT NULL THEN 1 ELSE 0 END AS is_live
-                   FROM read_cycles rc
-                   LEFT JOIN live_read_cycles lrc ON lrc.read_cycle_id = rc.id
-                   WHERE rc.status = 'succeeded'"""
-            ).fetchall()
-            latest_cycle = max(
-                succeeded_cycles,
-                key=lambda row: (_sort_instant(row["completed_at"]), int(row["id"])),
-                default=None,
-            )
-            if latest_cycle is None:
-                return {"checked_at": None, "is_live": False, "slots": []}
+            revision = _availability_revision(conn)
+            if include_rooms:
+                revision["rooms"] = _room_catalogue(conn)
+            if revision["revision"] is None:
+                return {**revision, "slots": []}
             rows = conn.execute(
                 """SELECT s.room_id, r.source_room_id, r.name AS room_name, r.capacity,
                           s.slot_start, s.slot_end
                    FROM availability_slots s
                    JOIN rooms r ON r.id = s.room_id
-                   WHERE s.read_cycle_id = ?
+                   WHERE s.read_cycle_id = ? AND r.capacity >= ?
                      AND s.is_free = 1
                      AND r.active = 1""",
-                (int(latest_cycle["id"]),),
+                (revision["revision"], min_capacity),
             ).fetchall()
 
         utc_now = datetime.now(timezone.utc)
         matched: list[tuple[datetime, str, int, dict[str, object]]] = []
         for row in rows:
             capacity = int(row["capacity"])
-            if capacity < min_capacity:
-                continue
             start_utc = as_utc(row["slot_start"])
             if start_utc <= utc_now:
                 continue
@@ -337,11 +382,7 @@ class Repository:
             matched.append((start_utc, row["room_name"], int(row["room_id"]), slot_dict))
 
         matched.sort(key=lambda item: (item[0], item[1], item[2]))
-        return {
-            "checked_at": latest_cycle["completed_at"],
-            "is_live": bool(latest_cycle["is_live"]),
-            "slots": [item[3] for item in matched],
-        }
+        return {**revision, "slots": [item[3] for item in matched]}
 
     def list_watch_alerts(self, student_id: int) -> dict[int, list[dict[str, object]]]:
         """Return claimed alert items grouped by watch_id for the owning student."""

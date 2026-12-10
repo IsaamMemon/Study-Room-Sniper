@@ -10,7 +10,7 @@ from datetime import date, datetime, time, timedelta
 from functools import wraps
 import re
 import secrets
-from typing import Any, Callable, Mapping, Protocol
+from typing import Any, Callable, Iterable, Mapping, Protocol
 from urllib.parse import urlsplit
 
 from flask import (
@@ -19,6 +19,7 @@ from flask import (
     current_app,
     flash,
     g,
+    jsonify,
     redirect,
     render_template,
     request,
@@ -273,6 +274,15 @@ def _format_campus_timestamp(value: Any) -> str | None:
     return f"{local.strftime('%Y-%m-%d')} · {_format_local_time(local)} {local.tzname() or 'CT'}"
 
 
+def _availability_is_stale(snapshot: Mapping[str, Any], now: datetime) -> bool:
+    if not snapshot.get("is_live"):
+        return False
+    try:
+        return now - as_utc(snapshot["checked_at"]) >= timedelta(minutes=2)
+    except (KeyError, TypeError, ValueError):
+        return True
+
+
 def _normalize_slot(item: Mapping[str, Any] | Any) -> dict[str, Any]:
     slot_start = _value(item, "slot_start")
     slot_end = _value(item, "slot_end")
@@ -369,12 +379,9 @@ def _normalize_slot(item: Mapping[str, Any] | Any) -> dict[str, Any]:
     }
 
 
-def _repo_list_rooms(repo: Any) -> list[dict[str, Any]]:
-    fn = getattr(repo, "list_rooms", None)
-    if not callable(fn):
-        return []
+def _normalize_rooms(raw_rooms: Iterable[Any]) -> list[dict[str, Any]]:
     rooms: list[dict[str, Any]] = []
-    for room in fn() or ():
+    for room in raw_rooms:
         source_room_id = _value(room, "source_room_id")
         raw_name = _value(room, "name") or "Study room"
         clean_name = _clean_room_display_name(raw_name)
@@ -393,22 +400,42 @@ def _repo_list_rooms(repo: Any) -> list[dict[str, Any]]:
     return rooms
 
 
-def _repo_list_latest_available_slots(
-    repo: Any, *, target_date: str | None = None, min_capacity: int = 1
-) -> dict[str, Any]:
-    fn = getattr(repo, "list_latest_available_slots", None)
-    if not callable(fn):
-        return {"checked_at": None, "checked_at_display": None, "is_live": False, "slots": []}
-    result = fn(target_date=target_date, min_capacity=min_capacity)
+def _repo_list_rooms(repo: Any) -> list[dict[str, Any]]:
+    fn = getattr(repo, "list_rooms", None)
+    return _normalize_rooms(fn() or ()) if callable(fn) else []
+
+
+def _normalize_availability_snapshot(result: Any) -> dict[str, Any]:
     if not isinstance(result, dict):
         return {"checked_at": None, "checked_at_display": None, "is_live": False, "slots": []}
     checked_at = result.get("checked_at")
+    rooms = result.get("rooms")
     return {
+        "revision": result.get("revision"),
+        "content_version": result.get("content_version"),
         "checked_at": checked_at,
         "checked_at_display": _format_campus_timestamp(checked_at),
         "is_live": bool(result.get("is_live", False)),
         "slots": [_normalize_slot(slot) for slot in (result.get("slots") or ())],
+        "rooms": _normalize_rooms(rooms) if rooms is not None else None,
     }
+
+
+def _repo_list_latest_available_slots(
+    repo: Any, *, target_date: str | None = None, min_capacity: int = 1
+) -> dict[str, Any]:
+    read_slots = getattr(repo, "list_latest_available_slots", None)
+    result = read_slots(target_date=target_date, min_capacity=min_capacity) if callable(read_slots) else None
+    return _normalize_availability_snapshot(result)
+
+
+def _snapshot_revision(snapshot: Mapping[str, Any]) -> str:
+    revision = snapshot.get("revision")
+    return str(revision) if revision is not None else str(snapshot.get("checked_at") or "")
+
+
+def _snapshot_content_version(snapshot: Mapping[str, Any]) -> str:
+    return str(snapshot.get("content_version") or _snapshot_revision(snapshot))
 
 
 def _repo_list_watch_alerts(repo: Any, student_id: int) -> dict[int, list[dict[str, Any]]]:
@@ -613,12 +640,42 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
         alerts_by_watch = _repo_list_watch_alerts(repo, g.student_id)
         return render_template("watches.html", watches=watches, alerts_by_watch=alerts_by_watch)
 
+    @bp.get("/availability/revision")
+    def availability_revision() -> Any:
+        if not session.get("student_id"):
+            abort(401)
+        repo = _get_repository()
+        read_revision = getattr(repo, "latest_availability_revision", None)
+        snapshot = read_revision() if callable(read_revision) else _repo_list_latest_available_slots(repo)
+        checked_at = snapshot.get("checked_at")
+        now = datetime.now(CAMPUS_ZONE)
+        response = jsonify(
+            revision=_snapshot_revision(snapshot),
+            content_version=_snapshot_content_version(snapshot),
+            checked_at=str(checked_at) if checked_at else None,
+            checked_at_display=_format_campus_timestamp(checked_at),
+            is_live=bool(snapshot.get("is_live")),
+            campus_date=now.date().isoformat(),
+            now=now.timestamp(),
+            **({"stale": True} if _availability_is_stale(snapshot, now) else {}),
+        )
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
+
     @bp.get("/availability")
     @_student_required
     def availability() -> Any:
         repo = _get_repository()
-        today = datetime.now(CAMPUS_ZONE).date()
-        rooms = _repo_list_rooms(repo)
+        now = datetime.now(CAMPUS_ZONE)
+        today = now.date()
+        read_page = getattr(repo, "list_availability_page", None)
+        snapshot = (
+            _normalize_availability_snapshot(read_page())
+            if callable(read_page) else _repo_list_latest_available_slots(repo)
+        )
+        rooms = snapshot.get("rooms")
+        if rooms is None:
+            rooms = _repo_list_rooms(repo)
         max_capacity = max(
             (int(room["capacity"]) for room in rooms if room.get("capacity") is not None),
             default=DEFAULT_MAX_CAPACITY,
@@ -653,12 +710,16 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
             else:
                 flash("Ignored invalid room category filter.", "error")
 
-        snapshot = _repo_list_latest_available_slots(repo)
         open_dates = sorted({
             slot["local_date"]
             for slot in snapshot["slots"]
             if slot.get("local_date")
         })
+        # A slot can start without a new read, including a slot contributing only to date coverage.
+        next_slot_start = min(
+            (slot["_start_local"].timestamp() for slot in snapshot["slots"] if slot["_start_local"] is not None),
+            default=None,
+        )
         filtered_slots = [
             slot
             for slot in snapshot["slots"]
@@ -707,6 +768,10 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
             checked_at=snapshot["checked_at"],
             checked_at_display=snapshot["checked_at_display"],
             is_live=snapshot["is_live"],
+            stale=_availability_is_stale(snapshot, now),
+            snapshot_revision=_snapshot_revision(snapshot),
+            snapshot_content_version=_snapshot_content_version(snapshot),
+            next_slot_start=next_slot_start,
             filter_date=filter_date,
             filter_group_size=filter_group_size,
             filter_category=filter_category,
