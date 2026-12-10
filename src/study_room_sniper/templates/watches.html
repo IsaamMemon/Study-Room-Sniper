@@ -28,7 +28,7 @@
         <p class="watch-status-line">Status: <span class="badge status {{ w.status_class }}">{{ w.status_label }}</span></p>
       </div>
       {% if w.status_key == 'active' %}
-      <a class="secondary-button button-small" href="{{ url_for('web.cancel_watch', watch_id=watch_id) }}">Cancel</a>
+      <a class="secondary-button button-small" href="{{ url_for('web.cancel_watch', watch_id=watch_id) }}" aria-label="Cancel: {{ w.summary }}">Cancel</a>
       {% endif %}
     </article>
     {% if matches %}
@@ -51,7 +51,7 @@
             </div>
           </div>
           {% if match.booking_url %}
-          <a class="button button-small" href="{{ match.booking_url }}" target="_blank" rel="noopener noreferrer">Book on LibCal</a>
+          <a class="button button-small" href="{{ match.booking_url }}" target="_blank" rel="noopener noreferrer" aria-label="Book on LibCal: {{ match.room_name }}, {{ match.local_date }} {{ match.local_start }} to {{ match.local_end }}">Book on LibCal</a>
           {% endif %}
         </li>
         {% endfor %}

@@ -42,5 +42,5 @@ def attach_local_venv(project_root: Path) -> None:
 
     raise ModuleNotFoundError(
         f"Missing application dependencies: {', '.join(missing)}. "
-        "Follow One-Time Environment Setup in README.md."
+        "Follow One-time environment setup in README.md."
     )

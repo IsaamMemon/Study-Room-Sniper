@@ -1,14 +1,14 @@
 # Study Room Sniper
 
-Study Room Sniper assists enrolled UT Dallas students in locating open study spaces at the Eugene McDermott Library. When reservations fill, students must otherwise poll the public calendar repeatedly to detect cancellations or released holds. By contrast, Study Room Sniper allows a student to register a watch once with a requested date, time window, and minimum group size (`UC-01`, `FR-01`); consequently, when a qualifying interval becomes available and passes pre-dispatch confirmation (`UC-02`, `FR-04`, `FR-05`), the system issues a batched notification containing a direct link to the library booking page (`FR-06`, `FR-07`, `CON-02`).
+Study Room Sniper helps an enrolled UT Dallas student find an open study space at Eugene McDermott Library. When rooms are full, a student must otherwise refresh the public calendar repeatedly to catch a cancellation or released hold. With Study Room Sniper, the student saves a requested date, time window and minimum group size once (UC-01, FR-01). When a qualifying interval opens and passes a fresh confirmation read (UC-02, FR-04, FR-05), the service prepares one batched alert with a direct link to the library booking page (FR-06, FR-07, CON-02). The student completes any reservation on LibCal.
 
-In accordance with the modular monolith architecture established in P2 (`ADR-01`), this repository integrates the Flask web interface (`C1`, `C2`, `C6`), the transactional SQLite persistence store (`S1`), the matching and deduplication engine (`C4`, `C5`, `ADR-03`), and the rate-limited read-only availability reader (`C3`, `ADR-02`). Local development uses synthetic student principals and console-simulated email dispatch while campus single sign-on (`CON-01`, `Q3`) and recurring library polling terms (`CON-02`, `Q1`, `Q2`) remain governed by institutional approval.
+Following the P2 modular monolith design (ADR-01), this repository combines the Flask web interface (C1, C2, C6), the SQLite store (S1), the matcher and deduplication claims (C4, C5, ADR-03), and the rate-limited read-only availability reader (C3, ADR-02). Local runs use synthetic student sessions and console-simulated email while campus NetID sign-in (CON-01, Q3) and recurring library polling terms (CON-02, Q1, Q2) await institutional approval.
 
-For the formal baseline specifications, consult the [P1 requirements proposal (PDF)](docs/Study_Room_Sniper_P1.pdf) and the [P2 analysis and design report (PDF)](docs/Study_Room_Sniper_P2.pdf).
+See the [P1 requirements proposal (PDF)](docs/Study_Room_Sniper_P1.pdf) and the [P2 analysis and design report (PDF)](docs/Study_Room_Sniper_P2.pdf) for the baseline specifications.
 
-## One-Time Environment Setup
+## One-time environment setup
 
-Before running the web application or the application integration tests (`tests/`), create a Python 3.11+ virtual environment and install `requirements.txt` (`Flask` and Windows `tzdata`) from the repository root:
+Create a Python 3.11+ virtual environment and install `requirements.txt` (`Flask` and Windows `tzdata`) from the repository root before running the web application or the `tests/` suite:
 
 **Windows (PowerShell):**
 
@@ -24,9 +24,9 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-Calling the virtual environment's Python directly avoids PowerShell script-activation restrictions. The `run.py` entry point and application tests can also load missing dependencies from a local virtual environment created with the same Python major and minor version.
+Invoking the virtual environment's interpreter directly avoids PowerShell script-activation restrictions. Both `run.py` and `tests/` also attach a local `.venv` or `venv` built with the same Python major and minor version when run with the system interpreter.
 
-## Running the Application Locally
+## Running locally
 
 Start the Flask web interface from the repository root:
 
@@ -40,9 +40,9 @@ Start the Flask web interface from the repository root:
 .venv/bin/python -m flask --app run.py run
 ```
 
-Navigate to `http://127.0.0.1:5000` to authenticate a local session, inspect current room availability (`/availability`), create up to five concurrent watches (`UC-01`, `FR-13`), or cancel an active watch (`UC-03`, `FR-09`).
+Open `http://127.0.0.1:5000` to sign in with a local demo profile, browse current room availability (`/availability`), save up to five Active watches (UC-01, FR-13) or cancel an Active watch (UC-03, FR-09).
 
-In a second terminal, run the offline fixture cycle against a dedicated SQLite database.
+To exercise an offline fixture read in a second terminal, point `SRS_DATABASE` at a separate SQLite file so synthetic alerts cannot claim slots for live watches:
 
 ```powershell
 # Windows (PowerShell)
@@ -55,13 +55,13 @@ $env:SRS_DATABASE = "src/instance/fixture.sqlite"
 SRS_DATABASE=src/instance/fixture.sqlite .venv/bin/python -m flask --app run.py fixture-cycle
 ```
 
-To inspect fixture results in the web interface, start a web instance with the same fixture database. The web interface and background reader use `SRS_DATABASE`, then the legacy `STUDY_ROOM_SNIPER_DB` setting, and default to `src/instance/study-room-sniper.sqlite`.
+Start a web instance with the same `SRS_DATABASE` value to inspect fixture results in the browser. Both the web app and the worker resolve `SRS_DATABASE` first, then `STUDY_ROOM_SNIPER_DB`, and default to `src/instance/study-room-sniper.sqlite`.
 
-See the [availability worker guide](docs/availability-worker.md) for approved live reads, library opening windows (`FR-03`), the shared request budget (`QR-05`), and operator health (`UC-04`, `FR-14`).
+See the [availability worker guide](docs/availability-worker.md) for live reads, opening windows (FR-03), the shared request budget (QR-05) and operator health (UC-04, FR-14).
 
-## Verification Suites
+## Verification checks
 
-After completing **One-Time Environment Setup** above (`pip install -r requirements.txt`), execute the application, persistence, and worker integration checks from the repository root:
+After completing **One-time environment setup** above, run the application, persistence and worker tests from the repository root:
 
 ```powershell
 # Windows (PowerShell)
@@ -73,32 +73,32 @@ After completing **One-Time Environment Setup** above (`pip install -r requireme
 .venv/bin/python -B -m unittest discover -s tests -t .
 ```
 
-Additionally, the standalone reader and fixture replay checks under [`spikes/S-01`](spikes/S-01/README.md) run solely against the Python 3.11 standard library without third-party dependencies (no virtual environment required):
+The standalone LibCal parser and offline replay suite in [`spikes/S-01`](spikes/S-01/README.md) uses only the Python 3.11 standard library and runs without third-party packages:
 
 ```sh
 python -B -S -m unittest discover -s spikes/S-01/tests -t spikes/S-01
 ```
 
-## Reproducing the P2 Polling Simulation
+## Reproducing the P2 polling replay
 
-To reproduce the 24-hour scheduling simulation from P2 (`17` rooms, `200` active watches, `<= 20` requests per rolling minute under `QR-05`, and `<= 120` s per-room read intervals under `FR-03`), run:
+Run the 24-hour P2 scheduling replay (17 rooms, 200 Active watches, at most 20 requests per rolling minute under QR-05, and at most 120 s between reads of any room under FR-03):
 
 ```sh
 python docs/spikes/availability/replay.py
 ```
 
-Under a five-second delivery delay, all 100 persistent openings satisfy the 180-second `QR-01` latency threshold; conversely, under a 90-second delivery delay, 87 of 100 meet the deadline. Supporting methodology and reference measurements are recorded in the [availability experiment notes](docs/spikes/availability/README.md) and [result.json](docs/spikes/availability/result.json).
+With a 5 s delivery delay, all 100 persistent openings meet the 180 s QR-01 target; with a 90 s delivery delay, 87 of 100 finish within 180 s. Method and recorded figures are in the [availability spike notes](docs/spikes/availability/README.md) and [result.json](docs/spikes/availability/result.json).
 
-## Specification and Design Index
+## Specification and design index
 
-- **Requirements Baseline:** [functional and quality requirements](docs/requirements.md), [design constraints](docs/constraints.md), and [verification procedures](docs/verification.md).
-- **Analysis and Architecture:** [use cases and sequence models](docs/analysis.md), [component and deployment views](docs/architecture.md), [architectural decision records](docs/decisions.md), and [requirements traceability](docs/traceability.md).
-- **Project Governance:** [revision log](docs/records.md), [stakeholder elicitation artifacts](docs/elicitation/README.md), and [P3 schedule and risk register](docs/plan.md).
+- **Requirements baseline:** [requirements](docs/requirements.md), [constraints](docs/constraints.md) and [verification guide](docs/verification.md).
+- **Analysis and architecture:** [use-case analysis](docs/analysis.md), [architecture](docs/architecture.md), [design rationale](docs/decisions.md) and [traceability](docs/traceability.md).
+- **Project records:** [revision log](docs/records.md), [elicitation notes](docs/elicitation/README.md) and [plan to P3](docs/plan.md).
 
-## Course Context and Workflow
+## Course and workflow
 
 CE/CS/SE 3354 Software Engineering, Fall 2026 · Team 4, Section 003 · Prof. Sekir.
 
-Alexander Eng, Arshan Khimani, Lee Baillard, Mayand Dhami, Henry McGahan, and Isaam Memon.
+Alexander Eng, Arshan Khimani, Lee Baillard, Mayand Dhami, Henry McGahan and Isaam Memon.
 
-Create a `type/description` feature branch for each task, prefix every commit message with its corresponding GitHub issue identifier, and obtain an independent teammate pull-request review prior to merging into `main`. Any proposed modification to a baselined P1 requirement must be submitted through a `change-request` issue in accordance with the [team working agreement](docs/plan.md).
+Work on a `type/description` branch, start each commit message with its GitHub issue number, and have an independent teammate review the pull request before merging to `main`. Any change to a baselined P1 requirement goes through a `change-request` issue under the [working agreement](docs/plan.md).

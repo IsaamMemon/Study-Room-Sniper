@@ -42,6 +42,10 @@ def _booking_url(source_room_id: str) -> str | None:
     return None
 
 
+def _twelve_hour(dt: datetime) -> str:
+    return f"{dt.hour % 12 or 12}:{dt.minute:02d} {dt.strftime('%p')}"
+
+
 def _building_zone(room_name: str) -> str | None:
     match = _BUILDING_ZONE_RE.search(room_name)
     return match.group(1) if match is not None else None
@@ -324,8 +328,8 @@ class Repository:
                 "slot_start": row["slot_start"],
                 "slot_end": row["slot_end"],
                 "local_date": local_date,
-                "local_start": start_local.strftime("%I:%M %p"),
-                "local_end": end_local.strftime("%I:%M %p"),
+                "local_start": _twelve_hour(start_local),
+                "local_end": _twelve_hour(end_local),
                 "start_time_24": start_local.strftime("%H:%M"),
                 "end_time_24": end_local.strftime("%H:%M"),
                 "booking_url": _booking_url(row["source_room_id"]),
@@ -370,8 +374,8 @@ class Repository:
                 "slot_start": row["slot_start"],
                 "slot_end": row["slot_end"],
                 "local_date": start_local.date().isoformat(),
-                "local_start": start_local.strftime("%I:%M %p"),
-                "local_end": end_local.strftime("%I:%M %p"),
+                "local_start": _twelve_hour(start_local),
+                "local_end": _twelve_hour(end_local),
                 "start_time_24": start_local.strftime("%H:%M"),
                 "end_time_24": end_local.strftime("%H:%M"),
                 "booking_url": _booking_url(row["source_room_id"]),

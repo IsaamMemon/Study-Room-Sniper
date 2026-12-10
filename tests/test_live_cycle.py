@@ -693,10 +693,14 @@ class LiveCycleTests(unittest.TestCase):
         )
         reader = LiveAvailabilityReader(((scraper, 2),), room_cache_ttl_seconds=0.0)
 
-        # Cycle 1: 25197 and 25207 online -> 2 rooms read, 2 claims
+        # Cycle 1: 25197 and 25207 online -> 2 rooms read, 2 claims, email strips trailing '(Capacity N)'
         c1 = run_live_cycle(self.repo, reader, sink=self.sink)
         self.assertEqual(c1["rooms_read"], 2)
         self.assertEqual(c1["watch_slot_items_claimed"], 2)
+        self.assertIn("Bluebonnet (MC 3.618)", self.sink.messages[-1].body)
+        self.assertIn("Prickly Pear (MC 2.520)", self.sink.messages[-1].body)
+        self.assertNotIn("(Capacity 6)", self.sink.messages[-1].body)
+        self.assertNotIn("(Capacity 4)", self.sink.messages[-1].body)
         self.assertEqual(
             self.rows("SELECT source_room_id, active FROM rooms ORDER BY source_room_id"),
             [("25197", 1), ("25207", 1)],
