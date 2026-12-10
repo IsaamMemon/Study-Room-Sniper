@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import sys
+from time import sleep
 from typing import TextIO
 
 import click
@@ -14,6 +15,9 @@ from flask.cli import with_appcontext
 from .alerts import ConsoleEmailSink
 from .campus_time import CAMPUS_ZONE
 from .worker import RequestCheckpoint, is_open, parse_open_windows, run_worker, worker_lock
+
+
+APPROVAL_REFERENCE_PLACEHOLDER = "REPLACE_WITH_LIBRARY_APPROVAL"
 
 
 @click.command("availability-worker")
@@ -31,6 +35,7 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
     from study_room_libcal import (
         AvailabilityScraper,
         LiveSourceConfig,
+        RateLimitError,
         RollingRateLimiter,
         ScraperError,
         SourcePolicyError,
@@ -51,7 +56,11 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
         if set(settings) != fields:
             raise ValueError(f"The worker configuration requires {', '.join(sorted(fields))}")
         reference = settings["approval_reference"]
-        if not isinstance(reference, str) or not reference.strip():
+        if (
+            not isinstance(reference, str)
+            or not reference.strip()
+            or (not check and reference.strip() == APPROVAL_REFERENCE_PLACEHOLDER)
+        ):
             raise ValueError("Set approval_reference to the library's automation approval")
         capacity = settings["requests_per_minute"]
         if type(capacity) is not int or not 1 <= capacity <= 20:
@@ -92,8 +101,34 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
         required_for_discovery = sum(3 if source["slots_format"] == "libcal-grid" else 2 for source in sources)
         if capacity < required_for_discovery:
             raise ValueError("The approved request budget cannot cover a complete catalogue and grid sweep")
-        limiter = RollingRateLimiter(
-            capacity, reserved_for_scheduled=min(required_for_discovery, capacity - 1)
+        required_for_confirmation = max(
+            2 + (source.get("allow_known_room_toggles") is True)
+            if source["slots_format"] == "libcal-grid" else 1
+            for source in sources
+        )
+        can_wait_for_confirmation = False
+
+        class WorkerRateLimiter(RollingRateLimiter):
+            def acquire_or_raise(self, kind: str = "poll", *, min_capacity: int = 1) -> float:
+                nonlocal can_wait_for_confirmation
+                try:
+                    return super().acquire_or_raise(kind, min_capacity=min_capacity)
+                except RateLimitError as exc:
+                    wait = exc.retry_after_seconds
+                    if kind != "confirm" or not can_wait_for_confirmation or not wait or self.cooldown_remaining():
+                        raise
+                    now = datetime.now(timezone.utc)
+                    resume_at = now + timedelta(seconds=wait)
+                    if not any(window.start <= now and resume_at < window.end for window in windows):
+                        raise
+                    # A small cap may require discovery and confirmation in separate windows.
+                    can_wait_for_confirmation = False
+                    sleep(wait)
+                    check_open_window()
+                    return super().acquire_or_raise(kind, min_capacity=min_capacity)
+
+        limiter = WorkerRateLimiter(
+            capacity, reserved_for_scheduled=min(required_for_discovery, capacity - required_for_confirmation)
         )
         readers = []
         all_room_ids: set[int] = set()
@@ -176,11 +211,13 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
             return
 
         def cycle() -> float | None:
+            nonlocal can_wait_for_confirmation
             delay = limiter.cooldown_remaining()
             if delay > 0:
                 if once:
                     raise click.ClickException(f"Availability read deferred for {delay:.0f} seconds")
                 return delay
+            can_wait_for_confirmation = capacity < required_for_discovery + required_for_confirmation
             try:
                 email_sink = ConsoleEmailSink(stream=sys.stderr) if show_emails else None
                 result = run_live_cycle(repository, reader, sink=email_sink)

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from contextlib import redirect_stdout
 from datetime import datetime, time, timedelta, timezone
 from html.parser import HTMLParser
+from io import StringIO
 import os
 from pathlib import Path
 import re
@@ -17,7 +19,7 @@ from study_room_libcal import AvailabilitySnapshot, Room, Slot
 from study_room_sniper import create_app
 from study_room_sniper.availability.reader import LiveAvailabilityReader
 from study_room_sniper.campus_time import CAMPUS_ZONE
-from study_room_sniper.cycles import run_live_cycle
+from study_room_sniper.cycles import run_fixture_cycle, run_live_cycle
 from study_room_sniper.db import DEFAULT_DB_PATH, Repository, database_path, transaction
 from study_room_sniper.web import WatchLimitReached, _parse_hhmm_time, create_web_blueprint
 
@@ -246,6 +248,7 @@ class WebAppTests(unittest.TestCase):
         self.assertIn("Bluebonnet (MC 3.618)", body_a)
         self.assertIn("https://libcal.utdallas.edu/space/25197", body_a)
         self.assertIn("6 seats", body_a)
+        self.assertIn("Live confirmation", body_a)
         self.assertNotIn("Smart Austin Room (MC 3.232)", body_a)
         self.assertNotIn("https://libcal.utdallas.edu/space/25196", body_a)
         self.assertNotIn("16:00", body_a)
@@ -408,7 +411,7 @@ class WebAppTests(unittest.TestCase):
         self.assertIn("3 active rooms support 2, 6, 10 seats", html)
 
         # Preview shows matching already-free Bluebonnet slot, excludes Mindfulness (cap 2) and Smart Austin (16:00)
-        self.assertIn("Currently free matching slots (latest snapshot)", html)
+        self.assertIn("Matching slots from the last check", html)
         self.assertIn("Live LibCal", html)
         self.assertIn("Bluebonnet (MC 3.618)", html)
         self.assertIn("https://libcal.utdallas.edu/space/25197", html)
@@ -425,7 +428,7 @@ class WebAppTests(unittest.TestCase):
 
         # Nav link & updated prototype banner in base.html
         self.assertIn('href="/availability">Room availability</a>', html)
-        self.assertIn("read-only public LibCal availability checks", html)
+        self.assertIn("The app reads public LibCal availability.", html)
         self.assertIn("America/Chicago", html)
         self.assertIn("Live LibCal", html)
 
@@ -439,6 +442,77 @@ class WebAppTests(unittest.TestCase):
         self.assertIn("Watch this window", html)
         self.assertIn("start_time=14:00", html)
         self.assertIn("end_time=14:30", html)
+
+    def test_availability_filters_and_dates_use_the_same_read(self) -> None:
+        self._seed_live_snapshot_and_claim()
+        self._sign_in_student(self.client, "alice123", "alice123@utdallas.edu")
+        with patch.object(
+            self.repo,
+            "list_latest_available_slots",
+            wraps=self.repo.list_latest_available_slots,
+        ) as list_slots:
+            response = self.client.get(
+                "/availability",
+                query_string={"target_date": self.tomorrow.isoformat(), "min_group_size": 6},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Upcoming free slots (2)", response.get_data(as_text=True))
+        list_slots.assert_called_once()
+
+    def test_only_live_availability_includes_the_local_refresh_script(self) -> None:
+        self._sign_in_student(self.client, "alice123", "alice123@utdallas.edu")
+        empty = self.client.get("/availability").get_data(as_text=True)
+        self.assertNotIn('id="refresh-openings"', empty)
+        self.assertNotIn("availability.js", empty)
+
+        run_fixture_cycle(self.repo)
+        fixture = self.client.get("/availability").get_data(as_text=True)
+        self.assertIn('class="badge badge-fixture"', fixture)
+        self.assertNotIn('id="refresh-openings"', fixture)
+        self.assertNotIn("availability.js", fixture)
+
+        self._seed_live_snapshot_and_claim()
+        live = self.client.get("/availability").get_data(as_text=True)
+        self.assertIn('id="refresh-openings" type="checkbox" checked', live)
+        self.assertIn('id="refresh-status" role="status"', live)
+        for section in ("snapshot-status", "open-slots", "active-rooms"):
+            self.assertIn(f'id="{section}"', live)
+        script = re.search(r'<script defer src="(/(?:[\w-]+/)*availability\.js)"></script>', live)
+        self.assertIsNotNone(script)
+        with self.app.test_client().get(script.group(1)) as resource:
+            self.assertEqual(resource.status_code, 200)
+            self.assertIn("javascript", resource.mimetype)
+
+    def test_overnight_slot_displays_end_date_without_an_invalid_watch_link(self) -> None:
+        observed = datetime.now(timezone.utc)
+        next_day = self.tomorrow + timedelta(days=1)
+        room = Room(25197, "Bluebonnet", 6, 3972, 6673, "https://libcal.utdallas.edu/space/25197")
+        overnight = Slot(
+            room.room_id, room.name, room.capacity,
+            datetime.combine(self.tomorrow, time(23, 30), CAMPUS_ZONE),
+            datetime.combine(next_day, time(0, 30), CAMPUS_ZONE),
+            True, observed, room.booking_url,
+        )
+        run_live_cycle(self.repo, LiveAvailabilityReader((
+            (_ScriptedScraper(AvailabilitySnapshot(observed, (room,), (overnight,))), 1),
+        )))
+        self._sign_in_student(self.client, "overnight", "overnight@example.test")
+        html = self.client.get("/availability").get_data(as_text=True)
+        self.assertIn("Upcoming free slots (1)", html)
+        self.assertIn(f"ends {next_day.isoformat()}", html)
+        self.assertIn("Book on LibCal", html)
+        self.assertNotIn("Watch this window", html)
+
+    def test_fixture_watch_match_is_labeled_as_a_demo(self) -> None:
+        student = self.repo.get_or_create_student("sample", "sample@example.test")
+        self.repo.create_watch(student["id"], self.tomorrow.isoformat(), "14:00", "15:00", 4)
+        with redirect_stdout(StringIO()):
+            run_fixture_cycle(self.repo)
+        self._sign_in_student(self.client, "sample", "sample@example.test")
+        html = self.client.get("/watches").get_data(as_text=True)
+        self.assertIn("Fixture Study Room 01", html)
+        self.assertIn("Sample match", html)
+        self.assertNotIn("Live confirmation", html)
 
     def test_check_matching_slots_uses_edited_fields_without_saving(self) -> None:
         watch, _ = self._seed_live_snapshot_and_claim()
@@ -539,6 +613,14 @@ class WebAppTests(unittest.TestCase):
         self.assertNotIn("alice123", html)
         self.assertNotIn("bob456", html)
         self.assertNotIn("@utdallas.edu", html)
+
+    def test_operator_health_flags_confirmation_failures_on_successful_reads(self) -> None:
+        self._seed_live_snapshot_and_claim()
+        with transaction(self.db_path) as conn:
+            conn.execute("UPDATE live_read_cycles SET confirmation_failures = 1")
+        self._sign_in_operator(self.client)
+        html = self.client.get("/operator/health").get_data(as_text=True)
+        self.assertIn("Recent failures", html)
 
     def test_no_libcal_booking_or_reservation_mutation_endpoints_exist(self) -> None:
         routes = {rule.rule: set(rule.methods or ()) for rule in self.app.url_map.iter_rules()}

@@ -4,19 +4,24 @@
 <div class="page-heading">
   <div>
     <h1>Room availability</h1>
-    <p>Read-only view of the latest completed availability snapshot in Dallas time (America/Chicago).</p>
+    <p>See which rooms were free at the last check. Times are shown in Dallas time (America/Chicago).</p>
   </div>
   <a class="button" href="{{ url_for('web.new_watch', target_date=filter_date, min_group_size=watch_group_size) }}">New watch</a>
 </div>
 
-<section class="snapshot-summary" aria-label="Latest snapshot status">
+{% if is_live %}
+<label class="refresh-option" hidden><input id="refresh-openings" type="checkbox" checked> Auto-refresh openings</label>
+<span id="refresh-status" role="status"></span>
+<script defer src="{{ url_for('web.static', filename='availability.js') }}"></script>
+{% endif %}
+<section class="snapshot-summary" id="snapshot-status" aria-label="Latest snapshot status">
   <div class="snapshot-summary-row">
     <div>
-      <strong>Latest snapshot:</strong>
+      <strong>Last check</strong>
       {% if checked_at %}
       <time datetime="{{ checked_at }}">{{ checked_at_display or checked_at }}</time>
       {% else %}
-      No completed availability snapshot recorded yet.
+      The reader has no completed checks yet.
       {% endif %}
     </div>
     {% if checked_at %}
@@ -28,13 +33,12 @@
     </div>
     {% endif %}
   </div>
-  {% if checked_at and covered_dates %}
+  {% if checked_at and open_dates %}
   <p class="snapshot-coverage">
-    Dates with open intervals in snapshot:
-    {% if covered_dates|length == 1 %}
-    <strong>{{ covered_dates[0] }}</strong>
+    {% if open_dates|length == 1 %}
+    The last check found openings on <strong>{{ open_dates[0] }}</strong>.
     {% else %}
-    <strong>{{ covered_dates[0] }}</strong> through <strong>{{ covered_dates[-1] }}</strong> ({{ covered_dates|length }} dates)
+    The last check found openings on {{ open_dates|length }} dates between <strong>{{ open_dates[0] }}</strong> and <strong>{{ open_dates[-1] }}</strong>.
     {% endif %}
   </p>
   {% endif %}
@@ -43,7 +47,7 @@
 <section class="filter-panel" aria-labelledby="filter-heading">
   <h2 id="filter-heading">Filter open slots</h2>
   {% if quick_dates %}
-  <div class="date-chips" role="navigation" aria-label="Quick date filters">
+  <div class="date-chips" id="availability-date-filters" role="navigation" aria-label="Quick date filters">
     {% for chip in quick_dates %}
     <a class="date-chip{% if chip.active %} is-active{% endif %}"
        {% if chip.active %}aria-current="page"{% endif %}
@@ -75,7 +79,7 @@
   </form>
 </section>
 
-<section class="availability-section" aria-labelledby="upcoming-slots-heading">
+<section class="availability-section" id="open-slots" aria-labelledby="upcoming-slots-heading">
   <h2 id="upcoming-slots-heading">Upcoming free slots ({{ slots|length }})</h2>
   {% if slots %}
   <div class="slot-list">
@@ -88,14 +92,14 @@
           {% if slot.capacity %}<span class="badge badge-capacity">{{ slot.capacity }} seats</span>{% endif %}
         </div>
         <div class="slot-time">
-          {{ slot.local_date }}{% if slot.weekday_label %} ({{ slot.weekday_label }}){% endif %} · {{ slot.local_start }}–{{ slot.local_end }} {{ slot.tz_label }}{% if slot.duration_label %} · {{ slot.duration_label }}{% endif %}
+          {{ slot.local_date }}{% if slot.weekday_label %} ({{ slot.weekday_label }}){% endif %} · {{ slot.local_start }}–{{ slot.local_end }} {{ slot.tz_label }}{% if slot.local_end_date and slot.local_end_date != slot.local_date %} (ends {{ slot.local_end_date }}){% endif %}{% if slot.duration_label %} · {{ slot.duration_label }}{% endif %}
         </div>
       </div>
       <div class="slot-actions">
         {% if slot.booking_url %}
-        <a class="button button-small" href="{{ slot.booking_url }}" target="_blank" rel="noopener noreferrer" aria-label="Book on LibCal: {{ slot.room_name }}, {{ slot.local_date }} {{ slot.local_start }} to {{ slot.local_end }}">Book on LibCal</a>
+        <a class="button button-small" href="{{ slot.booking_url }}" target="_blank" rel="noopener noreferrer" aria-label="Book on LibCal: {{ slot.room_name }}, {{ slot.local_date }} {{ slot.local_start }} to {{ slot.local_end }}{% if slot.local_end_date and slot.local_end_date != slot.local_date %} on {{ slot.local_end_date }}{% endif %}">Book on LibCal</a>
         {% endif %}
-        {% if slot.local_date and slot.start_time_24 and slot.end_time_24 %}
+        {% if slot.watchable_window and min_date <= slot.local_date <= max_date %}
         <a class="secondary-action" href="{{ url_for('web.new_watch', target_date=slot.local_date, start_time=slot.start_time_24, end_time=slot.end_time_24, min_group_size=watch_group_size) }}" aria-label="Watch this window: {{ slot.local_date }} {{ slot.local_start }} to {{ slot.local_end }}">Watch this window</a>
         {% endif %}
       </div>
@@ -108,7 +112,7 @@
       {% if checked_at %}
       The latest snapshot lists no free slots for these filters. {% if filter_date %}It may not cover the selected date.{% endif %}
       {% else %}
-      No availability snapshot has been recorded yet. Create a watch to be notified when rooms open.
+      The reader has no completed checks yet. You can still save a watch.
       {% endif %}
     </p>
     <a class="button" href="{{ url_for('web.new_watch', target_date=filter_date, min_group_size=watch_group_size) }}">Create a watch</a>
@@ -116,7 +120,7 @@
   {% endif %}
 </section>
 
-<section class="availability-section" aria-labelledby="active-rooms-heading">
+<section class="availability-section" id="active-rooms" aria-labelledby="active-rooms-heading">
   <h2 id="active-rooms-heading">Listed active rooms ({{ rooms|length }})</h2>
   {% if rooms %}
   <div class="room-grid">
@@ -136,7 +140,7 @@
     {% endfor %}
   </div>
   {% else %}
-  <p class="snapshot-meta">No active rooms have been synced to the local database yet.</p>
+  <p class="snapshot-meta">The reader has no active rooms on record.</p>
   {% endif %}
 </section>
 {% endblock %}

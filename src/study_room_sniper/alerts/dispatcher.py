@@ -39,19 +39,24 @@ def build_email(
     student_email: str,
     matches: Iterable[Mapping[str, object]],
     booking_url: str = DEFAULT_BOOKING_URL,
+    *,
+    is_live: bool = True,
 ) -> EmailMessage:
     """Create one plain-text message containing all matches in a batch.
 
-    Live callers supply freshly confirmed matches.
+    Use is_live=False for sample data or a saved snapshot.
     """
     match_list = list(matches)
     if not match_list:
         raise ValueError("cannot build an alert email without any matches")
 
-    lines = [
-        "The library shows a study room matching your watch as free.",
-        "",
-    ]
+    subject_prefix = "Study room opening" if is_live else "Sample study room opening"
+    introduction = (
+        "The last library check confirmed these openings for your watch."
+        if is_live
+        else "These sample openings match your watch in the demo."
+    )
+    lines = [introduction, ""]
     for index, match in enumerate(match_list, start=1):
         raw_name = str(match.get("room_name") or "Study room").strip() or "Study room"
         room_name = _TRAILING_CAPACITY_RE.sub("", raw_name).strip() or raw_name
@@ -75,8 +80,10 @@ def build_email(
         "",
         "The library checks eligibility and current availability when you book.",
     ])
+    match_count = len(match_list)
+    match_label = "match" if match_count == 1 else "matches"
     return EmailMessage(
         recipient=student_email,
-        subject=f"Study room opening: {len(match_list)} matching room(s)",
+        subject=f"{subject_prefix}: {match_count} {match_label}",
         body="\n".join(lines),
     )

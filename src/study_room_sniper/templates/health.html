@@ -4,12 +4,12 @@
 <div class="page-heading">
   <div>
     <h1>Availability reader health</h1>
-    <p>Operator diagnostics without student personal information. Available only in the local operator demo session.</p>
+    <p>See when the reader last checked availability and what failed in the past hour.</p>
   </div>
-  {% if live_failures_last_hour == 0 and failed_last_hour == 0 and latest_snapshot_at %}
-  <span class="badge status-ok">Healthy</span>
-  {% elif live_failures_last_hour > 0 or failed_last_hour > 0 %}
+  {% if failed_last_hour > 0 or confirmation_failures_last_hour > 0 %}
   <span class="badge status-warn">Recent failures</span>
+  {% elif latest_snapshot_at %}
+  <span class="badge status-ok">Snapshot recorded</span>
   {% else %}
   <span class="badge badge-fixture">Awaiting reads</span>
   {% endif %}

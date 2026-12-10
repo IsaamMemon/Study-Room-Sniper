@@ -88,6 +88,7 @@ _DEFAULT_USER_AGENT = "StudyRoomSniper-Availability/1.0"
 _GRID_PATH = "/spaces/availability/grid"
 _GRID_PAGE_SIZE = 18
 _MAX_GRID_DAYS = 7
+_UTD_ONE_BUTTON_STUDIO_ID = 25199
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$", re.ASCII)
 _HOSTNAME_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$", re.ASCII)
 _DIGITS_RE = re.compile(r"^[0-9]+$", re.ASCII)
@@ -1037,6 +1038,17 @@ class AvailabilityScraper:
         except ZoneInfoNotFoundError as exc:
             raise SourcePolicyError("LibCal grid reads require America/Chicago time-zone data") from exc
 
+    def _scoped_inventory(self, url: str, rooms: Sequence[Room]) -> Sequence[Room]:
+        # The study-room project excludes this studio even when LibCal republishes it.
+        if (
+            self._config.slots_format == "libcal-grid"
+            and _UTD_ONE_BUTTON_STUDIO_ID in self._config.ignored_room_ids
+            and urllib.parse.urlsplit(url).hostname == "libcal.utdallas.edu"
+        ):
+            rooms = tuple(room for room in rooms if room.room_id != _UTD_ONE_BUTTON_STUDIO_ID)
+        self._validate_inventory(rooms)
+        return rooms
+
     def _read_slots(
         self,
         url: str,
@@ -1047,7 +1059,7 @@ class AvailabilityScraper:
         source_id: str,
         date_ranges: tuple[tuple[date, date] | None, ...],
     ) -> AvailabilitySnapshot:
-        self._validate_inventory(rooms)
+        rooms = self._scoped_inventory(url, rooms)
         snapshots = [
             self._read_slots_slice(
                 url, rooms, kind=kind, headers=headers, source_id=source_id,
@@ -1197,8 +1209,19 @@ class AvailabilityScraper:
         headers: Mapping[str, str] | None = None,
     ) -> frozenset[SlotKey]:
         """Return exact still-bookable keys from fresh, shared calendar reads."""
+        confirmed, _ = self.confirm_slots_live_with_catalogue(slots, rooms=rooms, headers=headers)
+        return confirmed
+
+    def confirm_slots_live_with_catalogue(
+        self,
+        slots: Sequence[SlotKey],
+        *,
+        rooms: Sequence[Room] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> tuple[frozenset[SlotKey], Sequence[Room]]:
+        """Return bookable keys and the validated catalogue used to confirm them."""
         if not slots:
-            return frozenset()
+            return frozenset(), ()
         for room_id, start, end in slots:
             self._validate_slot_key(room_id, start, end)
         resolved_rooms = None if rooms is None else _validate_rooms_sequence(rooms)[0]
@@ -1211,10 +1234,11 @@ class AvailabilityScraper:
                 resolved_rooms = self._read_catalogue(
                     page_url, kind="confirm", headers=validated_headers, min_capacity=1 + len(date_ranges),
                 )
+            resolved_rooms = self._scoped_inventory(slots_url, resolved_rooms)
             active_rooms = {room.room_id for room in resolved_rooms if room.active}
             candidates = tuple(key for key in slots if key[0] in active_rooms)
             if not candidates:
-                return frozenset()
+                return frozenset(), resolved_rooms
             snapshot = self._read_slots(
                 slots_url, resolved_rooms, kind="confirm", headers=validated_headers,
                 source_id="confirm", date_ranges=self._confirmation_date_ranges(candidates),
@@ -1227,7 +1251,7 @@ class AvailabilityScraper:
             self._record_failure(exc)
             raise
         bookable = {slot.key for slot in snapshot.slots if slot.bookable}
-        return frozenset(bookable.intersection(candidates))
+        return frozenset(bookable.intersection(candidates)), snapshot.rooms
 
     @staticmethod
     def _validate_slot_key(room_id: int, start: datetime, end: datetime) -> None:

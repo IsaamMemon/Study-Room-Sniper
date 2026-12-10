@@ -314,6 +314,21 @@ def _normalize_slot(item: Mapping[str, Any] | Any) -> dict[str, Any]:
     parsed_local_date = _parse_iso_date(local_date) if isinstance(local_date, str) else None
     if parsed_local_date is not None:
         weekday_label = parsed_local_date.strftime("%a")
+    watch_start = _parse_hhmm_time(start_time_24)
+    watch_end = _parse_hhmm_time(end_time_24)
+    watchable_window = (
+        parsed_local_date is not None
+        and watch_start is not None
+        and watch_end is not None
+        and watch_start < watch_end
+    )
+    if start_local is not None and end_local is not None:
+        watchable_window = (
+            watchable_window
+            and start_local.date() == end_local.date()
+            and start_local.time() == watch_start
+            and end_local.time() == watch_end
+        )
 
     source_room_id = _value(item, "source_room_id") or _value(item, "room_source_id")
     raw_room_name = _value(item, "room_name") or _value(item, "name") or "Study room"
@@ -328,6 +343,7 @@ def _normalize_slot(item: Mapping[str, Any] | Any) -> dict[str, Any]:
     return {
         "room_name": clean_name,
         "raw_room_name": str(raw_room_name),
+        "is_live": bool(_value(item, "is_live", False)),
         "category_key": category_key,
         "category_label": category_label,
         "capacity": _value(item, "capacity") or _value(item, "room_capacity"),
@@ -336,12 +352,14 @@ def _normalize_slot(item: Mapping[str, Any] | Any) -> dict[str, Any]:
         "slot_start": slot_start,
         "slot_end": slot_end,
         "local_date": local_date or "",
+        "local_end_date": end_local.date().isoformat() if end_local is not None else "",
         "weekday_label": weekday_label,
         "local_start": local_start or str(slot_start or ""),
         "local_end": local_end or str(slot_end or ""),
         "duration_label": _format_duration_label(start_local, end_local),
         "start_time_24": start_time_24 or "",
         "end_time_24": end_time_24 or "",
+        "watchable_window": watchable_window,
         "building_zone": building_zone,
         "tz_label": tz_label,
         "emitted_at": emitted_at,
@@ -635,26 +653,19 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
             else:
                 flash("Ignored invalid room category filter.", "error")
 
-        snapshot = _repo_list_latest_available_slots(
-            repo,
-            target_date=filter_date or None,
-            min_capacity=filter_group_size,
-        )
-        all_snapshot = (
-            snapshot
-            if (not filter_date and filter_group_size == 1)
-            else _repo_list_latest_available_slots(repo, target_date=None, min_capacity=1)
-        )
-        covered_dates = sorted({
+        snapshot = _repo_list_latest_available_slots(repo)
+        open_dates = sorted({
             slot["local_date"]
-            for slot in all_snapshot["slots"]
+            for slot in snapshot["slots"]
             if slot.get("local_date")
         })
-        filtered_slots = (
-            snapshot["slots"]
-            if filter_category == "all"
-            else [s for s in snapshot["slots"] if s.get("category_key") == filter_category]
-        )
+        filtered_slots = [
+            slot
+            for slot in snapshot["slots"]
+            if (not filter_date or slot["local_date"] == filter_date)
+            and int(slot["capacity"] or 0) >= filter_group_size
+            and (filter_category == "all" or slot["category_key"] == filter_category)
+        ]
         open_rooms_count = len({
             str(slot.get("source_room_id") or slot.get("room_name"))
             for slot in filtered_slots
@@ -685,7 +696,6 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
                 "value": iso,
                 "label": label,
                 "active": filter_date == iso,
-                "has_openings": iso in covered_dates,
             })
 
         return render_template(
@@ -693,7 +703,7 @@ def create_web_blueprint(repository: WatchRepository | None = None) -> Blueprint
             rooms=rooms,
             slots=filtered_slots,
             open_rooms_count=open_rooms_count,
-            covered_dates=covered_dates,
+            open_dates=open_dates,
             checked_at=snapshot["checked_at"],
             checked_at_display=snapshot["checked_at_display"],
             is_live=snapshot["is_live"],

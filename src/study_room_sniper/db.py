@@ -348,8 +348,11 @@ class Repository:
         with closing(connect(self.path)) as conn:
             rows = conn.execute(
                 """SELECT ai.watch_id, r.source_room_id, r.name AS room_name, r.capacity,
-                          ai.slot_start, ai.slot_end, ai.created_at AS emitted_at
+                          ai.slot_start, ai.slot_end, ai.created_at AS emitted_at,
+                          lrc.read_cycle_id IS NOT NULL AS is_live
                    FROM alert_items ai
+                   JOIN alerts a ON a.id = ai.alert_id
+                   LEFT JOIN live_read_cycles lrc ON lrc.read_cycle_id = a.read_cycle_id
                    JOIN watches w ON w.id = ai.watch_id
                    JOIN rooms r ON r.id = ai.room_id
                    WHERE w.student_id = ?
@@ -380,6 +383,7 @@ class Repository:
                 "end_time_24": end_local.strftime("%H:%M"),
                 "booking_url": _booking_url(row["source_room_id"]),
                 "emitted_at": row["emitted_at"],
+                "is_live": bool(row["is_live"]),
             }
             grouped_items.setdefault(watch_id, []).append((start_utc, row["room_name"], item))
 

@@ -36,6 +36,8 @@ class LiveConfirmation:
     confirmed: frozenset[SlotKey]
     failures: int = 0
     error_code: str | None = None
+    unavailable: frozenset[SlotKey] = frozenset()
+    withdrawn_room_ids: frozenset[str] = frozenset()
 
 
 def _supports_rooms_parameter(scraper: object) -> bool:
@@ -79,6 +81,7 @@ class LiveAvailabilityReader:
         self._monotonic_clock = monotonic_clock
         self._accepts_rooms = tuple(_supports_rooms_parameter(scraper) for scraper, _ in self._sources)
         self._room_cache: dict[int, tuple[tuple[Room, ...], float]] = {}
+        self._confirmation_start = 0
 
     def read(self, target_dates: Sequence[date]) -> LiveSnapshot:
         from study_room_libcal import ScraperError, ValidationError
@@ -136,31 +139,58 @@ class LiveAvailabilityReader:
         return LiveSnapshot(rooms, slots, tuple(source_rooms))
 
     def confirm(self, snapshot: LiveSnapshot, candidates: Collection[SlotKey]) -> LiveConfirmation:
-        from study_room_libcal import ScraperError
+        from study_room_libcal import RateLimitError, ScraperError
 
         confirmed: set[SlotKey] = set()
+        unavailable: set[SlotKey] = set()
+        withdrawn_room_ids: set[str] = set()
         failures = 0
         error_code = None
-        for idx, ((scraper, _), rooms) in enumerate(
-            zip(self._sources, snapshot.source_rooms, strict=True)
-        ):
+        first_deferred = None
+        partitions = tuple(zip(self._sources, snapshot.source_rooms, strict=True))
+        for offset in range(len(partitions)):
+            idx = (self._confirmation_start + offset) % len(partitions)
+            (scraper, _), rooms = partitions[idx]
             partition_ids = {str(room.room_id) for room in rooms}
             keys = {
-                (int(room_id), as_utc(start), as_utc(end))
+                (int(room_id), as_utc(start), as_utc(end)): (room_id, start, end)
                 for room_id, start, end in candidates
                 if room_id in partition_ids
             }
             if not keys:
                 continue
             try:
-                fresh = scraper.confirm_slots_live(tuple(sorted(keys)), rooms=rooms)
+                can_toggle = getattr(getattr(scraper, "config", None), "allow_known_room_toggles", False)
+                # A grid row can persist after a room is removed from its catalogue.
+                ordered_keys = tuple(sorted(keys))
+                if can_toggle:
+                    fresh, catalogue = scraper.confirm_slots_live_with_catalogue(ordered_keys)
+                    if set(rooms) != set(catalogue):
+                        self._room_cache.pop(idx, None)
+                        active_ids = {str(room.room_id) for room in catalogue if room.active}
+                        withdrawn_room_ids.update(
+                            str(room.room_id)
+                            for room in rooms
+                            if room.active and str(room.room_id) not in active_ids
+                        )
+                else:
+                    fresh = scraper.confirm_slots_live(ordered_keys, rooms=rooms)
             except ScraperError as exc:
-                self._room_cache.pop(idx, None)
+                if isinstance(exc, RateLimitError) and not exc.is_upstream_429:
+                    if first_deferred is None:
+                        first_deferred = idx
+                else:
+                    self._room_cache.pop(idx, None)
                 failures += 1
                 error_code = error_code or type(exc).__name__
                 continue
-            confirmed.update(
-                (str(room_id), utc_stamp(start), utc_stamp(end))
-                for room_id, start, end in keys.intersection(fresh)
-            )
-        return LiveConfirmation(frozenset(confirmed), failures, error_code)
+            confirmed.update(keys[key] for key in keys.keys() & fresh)
+            unavailable.update(keys[key] for key in keys.keys() - fresh)
+        if first_deferred is not None:
+            # Let the first locally deferred partition use the next cycle's budget first.
+            self._confirmation_start = first_deferred
+        return LiveConfirmation(
+            frozenset(confirmed), failures, error_code,
+            unavailable=frozenset(unavailable),
+            withdrawn_room_ids=frozenset(withdrawn_room_ids),
+        )

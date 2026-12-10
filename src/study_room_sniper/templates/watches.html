@@ -35,7 +35,6 @@
     <section class="watch-matches" aria-label="Matched room openings">
       <div class="watch-matches-header">
         <span class="badge badge-match">{{ matches|length }} matched opening{% if matches|length != 1 %}s{% endif %}</span>
-        <span class="match-note">Confirmed against LibCal · Complete any reservation directly on LibCal.</span>
       </div>
       <ul class="match-list">
         {% for match in matches %}
@@ -43,6 +42,7 @@
           <div>
             <div class="slot-title">
               <strong>{{ match.room_name }}</strong>
+              {% if match.is_live %}<span class="badge badge-live">Live confirmation</span>{% else %}<span class="badge badge-fixture">Sample match</span>{% endif %}
               {% if match.category_label %}<span class="badge badge-category-{{ match.category_key }}">{{ match.category_label }}</span>{% endif %}
               {% if match.capacity %}<span class="badge badge-capacity">{{ match.capacity }} seats</span>{% endif %}
             </div>
@@ -64,7 +64,7 @@
 {% else %}
 <section class="empty-state">
   <h2>No watches yet</h2>
-  <p>Create a watch or browse current room availability to try the prototype flow.</p>
+  <p>Create a watch for a date, time window, and group size.</p>
   <div class="form-actions">
     <a class="button" href="{{ url_for('web.new_watch') }}">Create a watch</a>
     <a class="secondary-action" href="{{ url_for('web.availability') }}">Browse room availability</a>

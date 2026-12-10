@@ -1,14 +1,14 @@
 # Study Room Sniper
 
-Study Room Sniper helps an enrolled UT Dallas student find an open study space at Eugene McDermott Library. When rooms are full, a student must otherwise refresh the public calendar repeatedly to catch a cancellation or released hold. With Study Room Sniper, the student saves a requested date, time window and minimum group size once (UC-01, FR-01). When a qualifying interval opens and passes a fresh confirmation read (UC-02, FR-04, FR-05), the service prepares one batched alert with a direct link to the library booking page (FR-06, FR-07, CON-02). The student completes any reservation on LibCal.
+Study Room Sniper helps UT Dallas students find an open study room at Eugene McDermott Library. A student can save a date, time window and minimum group size (UC-01, FR-01). When the reader confirms a matching opening, the app groups the matches into one alert with LibCal booking links (UC-02, FR-04 through FR-07). Students complete reservations on LibCal (CON-02).
 
-Following the P2 modular monolith design (ADR-01), this repository combines the Flask web interface (C1, C2, C6), the SQLite store (S1), the matcher and deduplication claims (C4, C5, ADR-03), and the rate-limited read-only availability reader (C3, ADR-02). Local runs use synthetic student sessions and console-simulated email while campus NetID sign-in (CON-01, Q3) and recurring library polling terms (CON-02, Q1, Q2) await institutional approval.
+The Flask app and the availability worker share one SQLite database (ADR-01). The local demo uses demo sign-in and prints simulated emails. Campus NetID sign-in and recurring library polling depend on decisions from OIT and the library (Q1 through Q3).
 
 See the [P1 requirements proposal (PDF)](docs/Study_Room_Sniper_P1.pdf) and the [P2 analysis and design report (PDF)](docs/Study_Room_Sniper_P2.pdf) for the baseline specifications.
 
 ## One-time environment setup
 
-Create a Python 3.11+ virtual environment and install `requirements.txt` (`Flask` and Windows `tzdata`) from the repository root before running the web application or the `tests/` suite:
+From the repository root, create a virtual environment with Python 3.11 or later and install the dependencies.
 
 **Windows (PowerShell):**
 
@@ -24,38 +24,43 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
-Invoking the virtual environment's interpreter directly avoids PowerShell script-activation restrictions. Both `run.py` and `tests/` also attach a local `.venv` or `venv` built with the same Python major and minor version when run with the system interpreter.
+Calling the virtual environment's interpreter directly avoids PowerShell activation restrictions. `run.py` and the app tests can also use a local `.venv` or `venv` built with the same Python major and minor version as the system interpreter.
 
-## Running locally
+## Run the fixture demo
 
-Start the Flask web interface from the repository root:
+Run the web app and the fixture reader against the same demo database. Use a fresh filename for each walkthrough so prior watches and alert claims stay out of the run.
 
 ```powershell
 # Windows (PowerShell)
+$env:SRS_DATABASE = "src/instance/fixture-demo.sqlite"
 .\.venv\Scripts\python -m flask --app run.py run
 ```
 
 ```sh
 # macOS / Linux
+export SRS_DATABASE=src/instance/fixture-demo.sqlite
 .venv/bin/python -m flask --app run.py run
 ```
 
-Open `http://127.0.0.1:5000` to sign in with a local demo profile, browse current room availability (`/availability`), save up to five Active watches (UC-01, FR-13) or cancel an Active watch (UC-03, FR-09).
-
-To exercise an offline fixture read in a second terminal, point `SRS_DATABASE` at a separate SQLite file so synthetic alerts cannot claim slots for live watches:
+In a second terminal at the repository root, load the sample slots into that demo database.
 
 ```powershell
 # Windows (PowerShell)
-$env:SRS_DATABASE = "src/instance/fixture.sqlite"
+$env:SRS_DATABASE = "src/instance/fixture-demo.sqlite"
 .\.venv\Scripts\python -m flask --app run.py fixture-cycle
 ```
 
 ```sh
 # macOS / Linux
-SRS_DATABASE=src/instance/fixture.sqlite .venv/bin/python -m flask --app run.py fixture-cycle
+SRS_DATABASE=src/instance/fixture-demo.sqlite .venv/bin/python -m flask --app run.py fixture-cycle
 ```
 
-Start a web instance with the same `SRS_DATABASE` value to inspect fixture results in the browser. Both the web app and the worker resolve `SRS_DATABASE` first, then `STUDY_ROOM_SNIPER_DB`, and default to `src/instance/study-room-sniper.sqlite`.
+1. Open `http://127.0.0.1:5000` and sign in with a demo NetID such as `student-demo` and an address such as `student@example.test`.
+2. Open **Room availability** and look for the **Fixture** badge. Create a watch for tomorrow from 2 to 3 p.m. Central with a group size of 6. Select **Check matching slots**, then **Save watch**.
+3. Run `fixture-cycle` again. The terminal shows one simulated alert for the watch. Refresh **My watches** to see the match. Run the same command again and check that `watch_slot_items_claimed` is 0.
+4. Cancel the watch. Sign out, then choose **Enter operator demo** to see the snapshot time and read counts.
+
+The web app and worker use `SRS_DATABASE` first, then `STUDY_ROOM_SNIPER_DB`. With neither set, they use `src/instance/study-room-sniper.sqlite`.
 
 See the [availability worker guide](docs/availability-worker.md) for live reads, opening windows (FR-03), the shared request budget (QR-05) and operator health (UC-04, FR-14).
 
@@ -87,7 +92,7 @@ Run the 24-hour P2 scheduling replay (17 rooms, 200 Active watches, at most 20 r
 python docs/spikes/availability/replay.py
 ```
 
-With a 5 s delivery delay, all 100 persistent openings meet the 180 s QR-01 target; with a 90 s delivery delay, 87 of 100 finish within 180 s. Method and recorded figures are in the [availability spike notes](docs/spikes/availability/README.md) and [result.json](docs/spikes/availability/result.json).
+With a simulated delivery delay of 5 seconds, 100 of 100 persistent openings meet the 180-second QR-01 target. With a 90-second delay, 87 of 100 meet it. [Availability spike notes](docs/spikes/availability/README.md) · [Recorded results](docs/spikes/availability/result.json)
 
 ## Specification and design index
 

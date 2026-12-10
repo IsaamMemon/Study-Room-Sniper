@@ -1,5 +1,6 @@
 /.venv/
 /availability-config.json
+.~lock.*#
 /venv/
 /instance/
 /src/instance/

@@ -239,6 +239,17 @@ class WorkerCommandTests(unittest.TestCase):
         self.assertEqual(result.exit_code, 0, result.output)
         self.assertIn("Configuration valid for 16 rooms across 3 sources.", result.output)
 
+    def test_example_approval_placeholder_blocks_actual_worker_runs(self):
+        example_path = Path(__file__).resolve().parents[1] / "availability-config.example.json"
+        self.config = json.loads(example_path.read_text(encoding="utf-8"))
+        with patch("urllib.request.OpenerDirector.open", side_effect=AssertionError("network call")) as opener:
+            for mode in ((), ("--once",)):
+                with self.subTest(mode=mode):
+                    result = self.invoke_worker(*mode)
+                    self.assertEqual(result.exit_code, 1, result.output)
+                    self.assertIn("Set approval_reference", result.output)
+            opener.assert_not_called()
+
     def test_check_validates_without_reading_source(self):
         result = self.check_config()
         self.assertEqual(result.exit_code, 0, result.output)
@@ -358,6 +369,40 @@ class WorkerCommandTests(unittest.TestCase):
             self.assertEqual(health["last_live_success_at"], last_complete)
             self.assertEqual(health["live_failures_last_hour"], 1)
 
+    def test_three_request_budget_waits_for_fresh_catalogue_confirmation(self):
+        now = datetime.now(timezone.utc)
+        start = datetime.combine(now.astimezone(CAMPUS_ZONE).date() + timedelta(days=1), time(10), CAMPUS_ZONE)
+        self.config.update(requests_per_minute=3, open_windows=[{
+            "opens": now.isoformat(), "closes": (now + timedelta(minutes=5)).isoformat(),
+        }])
+        self.config["sources"][0].update(room_ids=[24501], allow_known_room_toggles=True)
+        student = self.repository.get_or_create_student("budget", "budget@example.test")
+        self.repository.create_watch(student["id"], start.date().isoformat(), "10:00", "10:30", 4)
+        grid = json.dumps({"slots": [{"itemId": 24501, "start": start.isoformat(),
+                                     "end": (start + timedelta(minutes=30)).isoformat()}]}).encode()
+        catalogue = b'<script>resources.push({eid:24501,lid:11,gid:21,capacity:4,title:"Room A",url:"/space/24501"});</script>'
+        elapsed = 0.0
+        sent = []
+
+        def advance(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def respond(request, *, timeout):
+            sent.append(elapsed)
+            is_grid = request.get_method() == "POST"
+            headers = Message()
+            headers["Content-Type"] = "application/json" if is_grid else "text/html"
+            return addinfourl(BytesIO(grid if is_grid else catalogue), headers, request.full_url, code=200)
+
+        with patch("urllib.request.OpenerDirector.open", side_effect=respond), \
+             patch("study_room_libcal.RollingRateLimiter._now_locked", side_effect=lambda: elapsed), \
+             patch("study_room_sniper.availability_command.sleep", side_effect=advance):
+            result = self.invoke_worker("--once")
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertEqual(json.loads(result.output)["watch_slot_items_claimed"], 1)
+        self.assertEqual(sent, [0.0, 0.0, 60.0, 60.0])
+
     def test_once_pure_json_by_default_and_show_emails_writes_to_stderr_within_rate_limit(self):
         now = datetime.now(timezone.utc)
         self.config["requests_per_minute"] = 15
@@ -434,6 +479,8 @@ class WorkerCommandTests(unittest.TestCase):
             self.assertEqual(stdout_payload["alert_recipients"], 1)
             self.assertIn("--- SIMULATED EMAIL (not sent) ---", email_res.stderr)
             self.assertIn("To: cli-email-2@example.test", email_res.stderr)
+            self.assertIn("Subject: Study room opening: 1 match", email_res.stderr)
+            self.assertIn("The last library check confirmed", email_res.stderr)
             self.assertIn("Bluebonnet (MC 3.618)", email_res.stderr)
             self.assertIn("https://libcal.utdallas.edu/space/25197", email_res.stderr)
             self.assertLessEqual(len(calls), self.config["requests_per_minute"])

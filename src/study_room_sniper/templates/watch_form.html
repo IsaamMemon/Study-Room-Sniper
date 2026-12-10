@@ -59,7 +59,7 @@
 
 <section class="preview-panel" aria-labelledby="matching-slots-heading">
   <div class="preview-header">
-    <h2 id="matching-slots-heading">{% if preview_has_window and not errors %}Currently free matching slots (latest snapshot){% else %}Free slots in the latest snapshot{% endif %}</h2>
+    <h2 id="matching-slots-heading">{% if preview_has_window and not errors %}Matching slots from the last check{% else %}Free slots from the last check{% endif %}</h2>
     {% if preview_checked_at %}
     <span class="badge {% if preview_is_live %}badge-live{% else %}badge-fixture{% endif %}">
       {% if preview_is_live %}Live LibCal{% else %}Fixture{% endif %}
@@ -70,7 +70,7 @@
   <p>Correct the highlighted fields to check for matching slots.</p>
   {% elif preview_checked_at %}
   <p class="snapshot-meta">
-    Snapshot checked: <time datetime="{{ preview_checked_at }}">{{ preview_checked_at_display or preview_checked_at }}</time>
+    Last checked <time datetime="{{ preview_checked_at }}">{{ preview_checked_at_display or preview_checked_at }}</time>
     {% if preview_has_window %} · Filtered to your selected date and window{% endif %}
   </p>
   {% if not preview_has_window %}<p>Choose a date and time range, then select Check matching slots.</p>{% endif %}
@@ -90,11 +90,11 @@
           {% if slot.capacity %}<span class="badge badge-capacity">{{ slot.capacity }} seats</span>{% endif %}
         </div>
         <div class="slot-time">
-          {{ slot.local_date }}{% if slot.weekday_label %} ({{ slot.weekday_label }}){% endif %} · {{ slot.local_start }}–{{ slot.local_end }} {{ slot.tz_label }}{% if slot.duration_label %} · {{ slot.duration_label }}{% endif %}
+          {{ slot.local_date }}{% if slot.weekday_label %} ({{ slot.weekday_label }}){% endif %} · {{ slot.local_start }}–{{ slot.local_end }} {{ slot.tz_label }}{% if slot.local_end_date and slot.local_end_date != slot.local_date %} (ends {{ slot.local_end_date }}){% endif %}{% if slot.duration_label %} · {{ slot.duration_label }}{% endif %}
         </div>
       </div>
       {% if slot.booking_url %}
-      <a class="button button-small" href="{{ slot.booking_url }}" target="_blank" rel="noopener noreferrer" aria-label="Book on LibCal: {{ slot.room_name }}, {{ slot.local_date }} {{ slot.local_start }} to {{ slot.local_end }}">Book on LibCal</a>
+      <a class="button button-small" href="{{ slot.booking_url }}" target="_blank" rel="noopener noreferrer" aria-label="Book on LibCal: {{ slot.room_name }}, {{ slot.local_date }} {{ slot.local_start }} to {{ slot.local_end }}{% if slot.local_end_date and slot.local_end_date != slot.local_date %} on {{ slot.local_end_date }}{% endif %}">Book on LibCal</a>
       {% endif %}
     </li>
     {% endfor %}
@@ -106,7 +106,7 @@
   <p>The latest snapshot lists no free slots for these criteria. It may not cover the full selected window.</p>
   {% endif %}
   {% else %}
-  <p>No completed availability snapshot has been recorded yet. Save your watch and the worker will check upcoming openings.</p>
+  <p>The reader has no completed checks yet. You can still save a watch.</p>
   {% endif %}
 </section>
 {% endblock %}

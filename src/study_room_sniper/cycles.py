@@ -224,9 +224,11 @@ def _finish_cycle(
     return grouped, claimed_items, len(watches)
 
 
-def _simulate_dispatch(batches: dict[int, AlertBatch], sink: EmailSink | None) -> None:
+def _simulate_dispatch(
+    batches: dict[int, AlertBatch], sink: EmailSink | None, *, is_live: bool
+) -> None:
     for batch in batches.values():
-        message = build_email(batch.email, batch.slots.values())
+        message = build_email(batch.email, batch.slots.values(), is_live=is_live)
         if sink is not None:
             sink.send(message)
 
@@ -244,7 +246,7 @@ def run_fixture_cycle(
     except Exception as exc:
         _fail_cycle(repo, cycle_id, exc)
         raise
-    _simulate_dispatch(grouped, ConsoleEmailSink())
+    _simulate_dispatch(grouped, ConsoleEmailSink(), is_live=False)
     return {
         "cycle_id": cycle_id,
         "source": "synthetic fixture" if snapshot is None else "saved S-01 snapshot",
@@ -280,18 +282,25 @@ def run_live_cycle(
             )
         keys = {slot_key(match) for matches in candidates.values() for match in matches}
         confirmation = reader.confirm(snapshot, keys) if keys else LiveConfirmation(frozenset())
+        withdrawn = confirmation.withdrawn_room_ids
+        rooms = [room for room in snapshot.rooms if room["source_room_id"] not in withdrawn]
+        slots = [
+            {**slot, "is_free": False} if slot_key(slot) in confirmation.unavailable else slot
+            for slot in snapshot.slots
+            if slot["room_id"] not in withdrawn
+        ]
         grouped, claimed_items, _ = _finish_cycle(
-            repo, cycle_id, snapshot.rooms, snapshot.slots,
+            repo, cycle_id, rooms, slots,
             candidates=candidates, confirmation=confirmation,
         )
     except Exception as exc:
         _fail_cycle(repo, cycle_id, exc)
         raise
-    _simulate_dispatch(grouped, sink)
+    _simulate_dispatch(grouped, sink, is_live=True)
     return {
         "cycle_id": cycle_id,
         "source": "live LibCal",
-        "rooms_read": len(snapshot.rooms),
+        "rooms_read": len(rooms),
         "slots_observed": len(snapshot.slots),
         "active_watches_checked": len(watches),
         "candidate_slots": len(keys),

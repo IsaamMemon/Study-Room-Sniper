@@ -2,21 +2,21 @@
 {% block title %}Local demo sign-in · Study Room Sniper{% endblock %}
 {% block content %}
 <h1>Sign in to the local demo</h1>
-<p>This form creates or opens a local prototype profile. It does not verify enrollment or contact UTD NetID.</p>
+<p>Use a made-up NetID and email address to open a local demo profile.</p>
 <form method="post" class="form-card">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   {% if next_url %}
   <input type="hidden" name="next" value="{{ next_url }}">
   {% endif %}
   <label for="netid">Demo NetID</label>
-  <input id="netid" name="netid" autocomplete="username" placeholder="e.g. abc123456" required maxlength="64" value="{{ netid }}">
+  <input id="netid" name="netid" autocomplete="username" placeholder="demo123" required maxlength="64" value="{{ netid }}">
   <label for="email">Email address</label>
-  <input id="email" name="email" type="email" autocomplete="email" placeholder="e.g. student@utdallas.edu" required maxlength="254" value="{{ email }}">
+  <input id="email" name="email" type="email" autocomplete="email" placeholder="student@example.test" required maxlength="254" value="{{ email }}">
   <button type="submit">Continue to demo</button>
 </form>
 <section class="empty-state operator-entry">
   <h2>Operator demo</h2>
-  <p>Opens the local prototype health page without real operator authentication.</p>
+  <p>Read the availability worker's status in a local operator session.</p>
   <form method="post" action="{{ url_for('web.demo_operator_sign_in') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button class="secondary-button" type="submit">Enter operator demo</button>

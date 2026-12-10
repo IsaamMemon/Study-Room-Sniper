@@ -17,6 +17,7 @@ from study_room_libcal import (
     FetchError,
     HttpResponse,
     LiveSourceConfig,
+    RateLimitError,
     Room,
     Slot,
 )
@@ -128,6 +129,10 @@ class LiveCycleTests(unittest.TestCase):
         )
         self.assertEqual(self.rows("SELECT read_cycle_id, rooms_read FROM live_read_cycles JOIN read_cycles ON id = read_cycle_id"),
                          [(first["cycle_id"], 2)])
+        self.assertEqual(self.rows(
+            "SELECT is_free FROM availability_slots JOIN rooms ON rooms.id = availability_slots.room_id "
+            "WHERE source_room_id = '102'"
+        ), [(0,)])
 
         # Simulate alert records written before the app used canonical UTC timestamps.
         with transaction(self.repo.path) as conn:
@@ -205,6 +210,8 @@ class LiveCycleTests(unittest.TestCase):
         self.assertEqual(failed_confirmation["watch_slot_items_claimed"], 1)
         self.assertNotIn(self.room.name, self.sink.messages[0].body)
         self.assertIn(self.other_room.name, self.sink.messages[0].body)
+        visible_rooms = {slot["source_room_id"] for slot in self.repo.list_latest_available_slots()["slots"]}
+        self.assertEqual(visible_rooms, {"101", "102"})
 
         first_source.confirmation_error = None
         recovered = run_live_cycle(self.repo, reader, sink=self.sink)
@@ -213,6 +220,32 @@ class LiveCycleTests(unittest.TestCase):
         self.assertEqual(len(second_source.confirmations), 1)
         self.assertIn(self.room.name, self.sink.messages[1].body)
         self.assertNotIn(self.other_room.name, self.sink.messages[1].body)
+
+    def test_locally_rate_limited_partition_confirms_first_on_the_next_cycle(self):
+        self.add_watch()
+        first_source = self.make_scraper((self.room,), (self.slot,))
+        second_source = self.make_scraper((self.other_room,), (self.other_slot,))
+        calls = []
+
+        def confirm(label):
+            calls.append(label)
+            if len(calls) > 1:
+                raise RateLimitError("Only one partition fits this cycle")
+
+        first_source.on_confirm = lambda: confirm("first")
+        second_source.on_confirm = lambda: confirm("second")
+        reader = LiveAvailabilityReader(((first_source, 1), (second_source, 1)))
+        first = run_live_cycle(self.repo, reader, sink=self.sink)
+        self.assertEqual(calls, ["first", "second"])
+        self.assertEqual(first["watch_slot_items_claimed"], 1)
+        self.assertIn(self.room.name, self.sink.messages[-1].body)
+
+        calls.clear()
+        self.add_watch()
+        second = run_live_cycle(self.repo, reader, sink=self.sink)
+        self.assertEqual(calls, ["second", "first"])
+        self.assertEqual(second["watch_slot_items_claimed"], 2)
+        self.assertIn(self.other_room.name, self.sink.messages[-1].body)
 
     def test_readers_keep_a_complete_snapshot_while_a_new_cycle_commits(self):
         later_slot = self.make_slot(self.room, time(14, 30), time(15))
@@ -493,6 +526,8 @@ class LiveCycleTests(unittest.TestCase):
                     input=fixture_payload,
                 )
                 self.assertEqual(fixture_res2.exit_code, 0, fixture_res2.output)
+                self.assertIn("Subject: Sample study room opening: 1 match", fixture_res2.output)
+                self.assertIn("These sample openings match your watch", fixture_res2.output)
                 self.assertEqual(json.loads(fixture_res2.output.split("--- END SIMULATED EMAIL ---")[-1])["watch_slot_items_claimed"], 1)
 
             # Live database MUST have zero alerts, zero alert_items, and zero read_cycles from fixture-cycle!
@@ -667,7 +702,7 @@ class LiveCycleTests(unittest.TestCase):
         def render_grid() -> bytes:
             active_ids = {eid for eid, _, _ in published}
             slots = []
-            for eid in (25197, 25207, 25205):
+            for eid in (25197, 25207, 25205, 25199):
                 entry = {"itemId": eid, "start": s_str, "end": e_str}
                 if eid not in active_ids:
                     entry["className"] = "s-lc-eq-checkout"
@@ -681,7 +716,7 @@ class LiveCycleTests(unittest.TestCase):
             slots_url="https://libcal.utdallas.edu/spaces/availability/grid",
             slots_format="libcal-grid",
             expected_room_ids=(25197, 25207),
-            ignored_room_ids=(25205,),
+            ignored_room_ids=(25205, 25199),
             grid_naive_local=True,
             allow_known_room_toggles=True,
         )
@@ -715,16 +750,74 @@ class LiveCycleTests(unittest.TestCase):
             [("25197", 1), ("25207", 0)],
         )
 
-        # Cycle 3: 25205 and 25207 both online -> cycle succeeds with 3 rooms, 1 new claim for 25205
+        # Monarch and Prickly Pear return. The published One Button Studio stays out of scope.
         published[:] = [
             (25197, "Bluebonnet (MC 3.618) (Capacity 6)", 6),
             (25205, "Monarch (MC 3.606) (Capacity 4)", 4),
             (25207, "Prickly Pear (MC 2.520) (Capacity 4)", 4),
+            (25199, "Purple Sage One Button Studio", 4),
         ]
         c3 = run_live_cycle(self.repo, reader, sink=self.sink)
         self.assertEqual(c3["rooms_read"], 3)
         self.assertEqual(c3["watch_slot_items_claimed"], 1)
+        self.assertNotIn("Purple Sage", self.sink.messages[-1].body)
         self.assertEqual(
             self.rows("SELECT source_room_id, active FROM rooms ORDER BY source_room_id"),
             [("25197", 1), ("25205", 1), ("25207", 1)],
         )
+
+    def test_toggle_confirmation_discards_unpublished_room_with_free_grid_row(self):
+        self.add_watch()
+        rooms = (self.room, replace(self.other_room, lid=self.room.lid, gid=self.room.gid))
+        published = list(rooms)
+        uncandidate = self.make_slot(self.room, time(15, 30), time(16))
+        catalogue_reads = []
+
+        def catalogue(*_):
+            catalogue_reads.append(len(published))
+            resources = "".join(
+                f'resources.push({{eid:{room.room_id},lid:{room.lid},gid:{room.gid},'
+                f'capacity:{room.capacity},title:"{room.name}",url:"/space/{room.room_id}"}});'
+                for room in published
+            )
+            return HttpResponse(200, {"Content-Type": "text/html"}, f"<script>{resources}</script>".encode())
+
+        def grid(*_):
+            # The room disappears after discovery, but the grid still lists its slot.
+            published[:] = [rooms[1]]
+            return HttpResponse(
+                200,
+                {"Content-Type": "application/json"},
+                json.dumps({"slots": [
+                    {"itemId": slot.room_id, "start": slot.start.isoformat(), "end": slot.end.isoformat()}
+                    for slot in (self.slot, uncandidate)
+                ]}).encode(),
+            )
+
+        scraper = AvailabilityScraper(
+            LiveSourceConfig(
+                enabled=True,
+                library_approved=True,
+                page_url="https://libcal.utdallas.edu/spaces?lid=11&gid=21",
+                slots_url="https://libcal.utdallas.edu/spaces/availability/grid",
+                slots_format="libcal-grid",
+                expected_room_ids=(101, 102),
+                allow_known_room_toggles=True,
+            ),
+            campus_tz=CAMPUS_ZONE,
+            transport=catalogue,
+            grid_transport=grid,
+        )
+        reader = LiveAvailabilityReader(((scraper, 2),))
+        result = run_live_cycle(self.repo, reader, sink=self.sink)
+        self.assertEqual(result["candidate_slots"], 1)
+        self.assertEqual(result["confirmed_slots"], 0)
+        self.assertEqual(result["watch_slot_items_claimed"], 0)
+        self.assertEqual(result["rooms_read"], 1)
+        self.assertEqual(self.sink.messages, [])
+        self.assertEqual(self.repo.list_latest_available_slots()["slots"], [])
+        self.assertEqual([room["source_room_id"] for room in self.repo.list_rooms()], ["102"])
+
+        next_result = run_live_cycle(self.repo, reader, sink=self.sink)
+        self.assertEqual(next_result["candidate_slots"], 0)
+        self.assertEqual(catalogue_reads, [2, 1, 1])

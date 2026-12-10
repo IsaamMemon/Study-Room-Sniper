@@ -6,7 +6,7 @@
 | Stakeholder role | McDermott Library reservations / systems staff |
 | Channel | Email |
 | Sent on | 2026-11-8 |
-| Reply received on | Pending |
+| Source of permission update | Project team, December 9, 2026 |
 | Questions | Q1, Q2, Q4 (P2 document, section 11) |
 | Requirements affected | FR-03, FR-04, QR-05, CON-02; assumptions A1, A2, A6; ADR-02; risks R1, R2 |
 
@@ -34,12 +34,12 @@
 
 ## Reply summary (de-identified)
 
-_Pending. When a reply arrives, summarize it here in your own words. Do not paste the raw reply or include names or contact details._
+On December 9, 2026, the project team reported that McDermott Library permits read-only polling of the public room grid for this undergraduate project. The team chose a 90-second interval, a shared ceiling of 15 requests per rolling minute and the library's published opening hours. The first schedule covers finals through December 16. [Worker settings and live check](../availability-worker.md)
 
 | Question | Answer in brief | Effect on requirements / design |
 | --- | --- | --- |
 | Q1 | Pending | Confirms or changes A1, FR-03, ADR-02 |
-| Q2 | Pending | Confirms or changes A2, QR-05; closes or escalates R2 |
+| Q2 | The team reports permission for project polling. | Operate within the team's 15-request cap and honor upstream backoff (A2, QR-05). |
 | Q4 | Pending | Fixes the meaning of "bookable" (section 1.3); FR-04, A6 |
 
 ## Follow-up

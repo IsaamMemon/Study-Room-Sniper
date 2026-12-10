@@ -2,7 +2,7 @@
 
 Covers A1, A2, A6, FR-03, FR-04, FR-05, FR-14, QR-05, CON-02, ADR-02, Q1 and Q2.
 
-This directory holds saved public-page fixtures, a standard-library replay CLI, and unit tests for the shared reader in [`src/study_room_libcal`](../../src/study_room_libcal) (C3). The parser reads embedded `resources.push({...})` room metadata from `<script>` tags with a static lexer (never executing page scripts), validates `{slots: [...]}` JSON responses, and reports observed `unavailable -> available` changes between consecutive snapshots. Transport errors, redirects, rate-limit deferrals and malformed payloads fail closed while keeping the prior complete snapshot and its `checked_at` timestamp untouched (UC-02 turn 1a, FR-14). Integration with SQLite (S1) and watch matching (C4) is covered in the [availability worker guide](../../docs/availability-worker.md).
+Use these fixtures and tests to check the shared LibCal reader offline (C3). The parser reads room metadata from `resources.push({...})` literals and validates slot JSON. The replay reports slots that change from unavailable to available. Failed reads and rate-limit deferrals preserve the last complete snapshot and its timestamp (UC-02 turn 1a, FR-14). [Reader source](../../src/study_room_libcal) · [Availability worker guide](../../docs/availability-worker.md)
 
 ## Offline checks and replay
 
