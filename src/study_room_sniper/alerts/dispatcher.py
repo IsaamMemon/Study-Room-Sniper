@@ -11,6 +11,7 @@ from ..campus_time import CAMPUS_ZONE, as_utc
 
 DEFAULT_BOOKING_URL = "https://libcal.utdallas.edu/allspaces"
 _ROOM_BOOKING_URL = re.compile(r"https://libcal\.utdallas\.edu/space/[0-9]+")
+_TRAILING_CAPACITY_RE = re.compile(r"\s*\(Capacity\s+[0-9]+\)\s*$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,8 @@ def build_email(
         "",
     ]
     for index, match in enumerate(match_list, start=1):
-        room_name = str(match.get("room_name") or "Study room")
+        raw_name = str(match.get("room_name") or "Study room").strip() or "Study room"
+        room_name = _TRAILING_CAPACITY_RE.sub("", raw_name).strip() or raw_name
         start = _display_time(match.get("slot_start", "time unavailable"))
         end = _display_time(match.get("slot_end", "time unavailable"))
         lines.extend([

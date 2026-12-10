@@ -771,12 +771,17 @@ class WebAppTests(unittest.TestCase):
 
         self._sign_in_student(self.client, "uistu", "uistu@utdallas.edu")
 
-        # 1. /availability strips trailing '(Capacity N)' and supports category filtering & quick-date chips
+        # 1. /availability strips trailing '(Capacity N)', uses non-zero-padded 12h times, and supports category filtering & quick-date chips
         avail_all = self.client.get("/availability").get_data(as_text=True)
         self.assertIn("Prickly Pear (MC 2.520)", avail_all)
         self.assertIn("Smart Chili Room (MC 3.701)", avail_all)
         self.assertNotIn("(Capacity 4)", avail_all)
         self.assertNotIn("(Capacity 2)", avail_all)
+        self.assertIn("2:00 PM–2:30 PM", avail_all)
+        self.assertNotIn("02:00 PM", avail_all)
+        self.assertIn('aria-label="Book on LibCal: Prickly Pear (MC 2.520),', avail_all)
+        self.assertIn('aria-label="Watch this window:', avail_all)
+        self.assertIn('aria-label="View on LibCal: Prickly Pear (MC 2.520)"', avail_all)
         self.assertIn("Group Study", avail_all)
         self.assertIn("Smart Room", avail_all)
         self.assertIn("30 min", avail_all)

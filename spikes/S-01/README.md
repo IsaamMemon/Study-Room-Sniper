@@ -1,43 +1,43 @@
-# Spike S-01: LibCal Availability Reader, Fixtures, and Offline Replay
+# Spike S-01 · LibCal availability reader and offline replay
 
-**Requirements and Decisions Addressed:** `A1`, `A2`, `A6`, `FR-03`, `FR-04`, `FR-05`, `FR-14`, `QR-05`, `CON-02`, `ADR-02`, `Q1`, `Q2`.
+Covers A1, A2, A6, FR-03, FR-04, FR-05, FR-14, QR-05, CON-02, ADR-02, Q1 and Q2.
 
-This spike provides deterministic public-page fixtures, a zero-dependency replay CLI, and an isolated unit-test suite exercising the shared availability reader in [`src/study_room_libcal`](../../src/study_room_libcal) (`C3`). Specifically, the reader extracts embedded `resources.push({...})` room metadata from `<script>` blocks via static lexing without executing page scripts, validates `{slots: [...]}` JSON payloads, and identifies conservative `unavailable -> available` transitions across consecutive valid snapshots. Furthermore, any transport, redirect, rate-limit, or schema failure aborts the cycle fail-closed while preserving the last valid snapshot and its original `checked_at` timestamp (`UC-02` Alternate Turn 1a, `FR-14`). Production integration with the watch store (`S1`) and matching workflow (`C4`) is documented in the [availability worker guide](../../docs/availability-worker.md).
+This directory holds saved public-page fixtures, a standard-library replay CLI, and unit tests for the shared reader in [`src/study_room_libcal`](../../src/study_room_libcal) (C3). The parser reads embedded `resources.push({...})` room metadata from `<script>` tags with a static lexer (never executing page scripts), validates `{slots: [...]}` JSON responses, and reports observed `unavailable -> available` changes between consecutive snapshots. Transport errors, redirects, rate-limit deferrals and malformed payloads fail closed while keeping the prior complete snapshot and its `checked_at` timestamp untouched (UC-02 turn 1a, FR-14). Integration with SQLite (S1) and watch matching (C4) is covered in the [availability worker guide](../../docs/availability-worker.md).
 
-## Offline Verification and Replay Commands
+## Offline checks and replay
 
-Execute the following deterministic checks from the repository root using Python 3.11 or later. All commands operate strictly offline using the Python standard library alone:
+Run these checks from the repository root with Python 3.11 or later. Every command runs offline using only the Python standard library:
 
-```bash
-# Run the complete S-01 unit-test suite (-B suppresses __pycache__ generation)
+```sh
+# Full S-01 unit-test suite (-B skips __pycache__ files)
 python -B -m unittest discover -s spikes/S-01/tests -t spikes/S-01 -v
 
-# Verify pure standard-library execution without site-packages or external tzdata
+# Pure standard-library run without site-packages or third-party tzdata
 python -B -S -m unittest discover -s spikes/S-01/tests -t spikes/S-01 -v
 
-# Replay the default two-cycle fixture set (human-readable summary)
+# Default two-cycle fixture replay (text summary)
 python -B spikes/S-01/cli.py
 
-# Export the final cycle snapshot in watch-service cycle import format
+# Export the final snapshot in the watch-service cycle import format
 python -B -S spikes/S-01/cli.py --format prototype
 ```
 
-By default, the CLI replays three representative rooms across two consecutive slot cycles and reports one observed opening alongside PII-free `ReadHealth` counters (`FR-14`, `QR-06`). Supplying `--format json` outputs the complete structured report, whereas `--html` and `--slots` allow replaying custom saved captures in chronological order.
+The default run replays three sample rooms across two slot snapshots and reports one observed opening along with PII-free `ReadHealth` counters (FR-14, QR-06). Pass `--format json` for the full JSON report, or `--html` and `--slots` to replay custom saved captures in order.
 
-## Representative Fixture Inventory (`fixtures/`)
+## Saved fixtures
 
-The saved fixtures model public McDermott Library LibCal responses across three rooms and six distinct time intervals over two cycles:
+The files under `fixtures/` exercise public McDermott Library LibCal formats across three rooms and six intervals over two cycles:
 
-| File | Verification Purpose |
+| File | Purpose |
 | --- | --- |
-| `fixtures/public_rooms_page.html` | Public LibCal-shaped HTML containing two Group Study Rooms (`lid=3972, gid=6673`, `eid` `24501` and `24502`) and one Smart Room (`lid=4255, gid=7102`, `eid` `26810`), exercising JSON-escaped titles (`\"`, `\/`, `\u2014`), nested literals, and inert HTML comments or non-script elements to confirm zero script execution. |
-| `fixtures/slots_cycle_1.json` | Baseline availability snapshot comprising five offset-aware (`-06:00`) intervals across all three rooms. |
-| `fixtures/slots_cycle_2.json` | Subsequent snapshot exercising all six transition classes: `unavailable -> available` (room `24501`, `10:00–10:30-06:00`, **emits one opening**), `available -> available`, `unavailable -> unavailable`, `unavailable -> missing`, `missing -> available`, and `available -> unavailable`. |
-| `fixtures/malformed_slots.json` | Negative sample containing an unknown `itemId`, offsetless timestamps, an inverted interval (`end <= start`), and a non-string `className` to verify fail-closed rejection. |
+| `fixtures/public_rooms_page.html` | Public LibCal-shaped HTML with two Group Study Rooms (`lid=3972, gid=6673`, `eid` `24501` and `24502`) and one Smart Room (`lid=4255, gid=7102`, `eid` `26810`), covering escaped titles (`\"`, `\/`, `\u2014`), nested JS literals and inert HTML comments or non-script tags. |
+| `fixtures/slots_cycle_1.json` | Baseline snapshot with five offset-aware (`-06:00`) intervals across the three rooms. |
+| `fixtures/slots_cycle_2.json` | Second snapshot covering all six transition cases: `unavailable -> available` (room `24501`, `10:00–10:30-06:00`, emits one opening), `available -> available`, `unavailable -> unavailable`, `unavailable -> missing`, `missing -> available` and `available -> unavailable`. |
+| `fixtures/malformed_slots.json` | Negative fixture with an unknown `itemId`, offsetless timestamps, an inverted range (`end <= start`) and a non-string `className` to check fail-closed validation. |
 
-## Watch-Service Cycle Import Schema
+## Cycle import format
 
-Calling `AvailabilitySnapshot.to_prototype_payload()` or running `cli.py --format prototype` serializes the normalized room inventory and slot observations into the JSON contract consumed by Flask's `fixture-cycle` importer (`C3 -> C4`):
+`AvailabilitySnapshot.to_prototype_payload()` and `cli.py --format prototype` emit the JSON structure read by Flask's `fixture-cycle` command (C3 to C4):
 
 ```json
 {

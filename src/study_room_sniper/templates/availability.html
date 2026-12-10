@@ -46,7 +46,7 @@
   <div class="date-chips" role="navigation" aria-label="Quick date filters">
     {% for chip in quick_dates %}
     <a class="date-chip{% if chip.active %} is-active{% endif %}"
-       {% if chip.active %}aria-current="true"{% endif %}
+       {% if chip.active %}aria-current="page"{% endif %}
        href="{{ url_for('web.availability', target_date=chip.value or None, min_group_size=chip_group_size, category=chip_category) }}">{{ chip.label }}</a>
     {% endfor %}
   </div>
@@ -93,10 +93,10 @@
       </div>
       <div class="slot-actions">
         {% if slot.booking_url %}
-        <a class="button button-small" href="{{ slot.booking_url }}" target="_blank" rel="noopener noreferrer">Book on LibCal</a>
+        <a class="button button-small" href="{{ slot.booking_url }}" target="_blank" rel="noopener noreferrer" aria-label="Book on LibCal: {{ slot.room_name }}, {{ slot.local_date }} {{ slot.local_start }} to {{ slot.local_end }}">Book on LibCal</a>
         {% endif %}
         {% if slot.local_date and slot.start_time_24 and slot.end_time_24 %}
-        <a class="secondary-action" href="{{ url_for('web.new_watch', target_date=slot.local_date, start_time=slot.start_time_24, end_time=slot.end_time_24, min_group_size=watch_group_size) }}">Watch this window</a>
+        <a class="secondary-action" href="{{ url_for('web.new_watch', target_date=slot.local_date, start_time=slot.start_time_24, end_time=slot.end_time_24, min_group_size=watch_group_size) }}" aria-label="Watch this window: {{ slot.local_date }} {{ slot.local_start }} to {{ slot.local_end }}">Watch this window</a>
         {% endif %}
       </div>
     </article>
@@ -129,7 +129,7 @@
       <div class="room-card-meta">
         {% if room.category_label %}<span class="badge badge-category-{{ room.category_key }}">{{ room.category_label }}</span>{% endif %}
         {% if room.booking_url %}
-        <a class="text-action" href="{{ room.booking_url }}" target="_blank" rel="noopener noreferrer">View on LibCal</a>
+        <a class="text-action" href="{{ room.booking_url }}" target="_blank" rel="noopener noreferrer" aria-label="View on LibCal: {{ room.name }}">View on LibCal</a>
         {% endif %}
       </div>
     </article>

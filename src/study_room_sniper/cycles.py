@@ -205,26 +205,12 @@ def _finish_cycle(
             }
         grouped, claimed_items = _claim_matches(conn, cycle_id, watches, room_ids, candidates)
         if confirmation is not None:
-            prior_live = conn.execute(
-                """SELECT read_cycles.id, read_cycles.completed_at
-                   FROM read_cycles
-                   JOIN live_read_cycles ON live_read_cycles.read_cycle_id = read_cycles.id
-                   WHERE read_cycles.status = 'succeeded'"""
-            ).fetchall()
-            if prior_live:
-                latest_live = max(
-                    prior_live,
-                    key=lambda row: (
-                        as_utc(row["completed_at"])
-                        if row["completed_at"]
-                        else datetime.min.replace(tzinfo=timezone.utc),
-                        int(row["id"]),
-                    ),
-                )
-                conn.execute(
-                    "DELETE FROM availability_slots WHERE read_cycle_id = ?",
-                    (int(latest_live["id"]),),
-                )
+            conn.execute(
+                """DELETE FROM availability_slots
+                   WHERE read_cycle_id != ?
+                     AND read_cycle_id IN (SELECT read_cycle_id FROM live_read_cycles)""",
+                (cycle_id,),
+            )
             conn.execute(
                 """UPDATE live_read_cycles SET confirmation_failures = ?, confirmation_error_code = ?
                    WHERE read_cycle_id = ?""",

@@ -94,7 +94,7 @@
         </div>
       </div>
       {% if slot.booking_url %}
-      <a class="button button-small" href="{{ slot.booking_url }}" target="_blank" rel="noopener noreferrer">Book on LibCal</a>
+      <a class="button button-small" href="{{ slot.booking_url }}" target="_blank" rel="noopener noreferrer" aria-label="Book on LibCal: {{ slot.room_name }}, {{ slot.local_date }} {{ slot.local_start }} to {{ slot.local_end }}">Book on LibCal</a>
       {% endif %}
     </li>
     {% endfor %}
