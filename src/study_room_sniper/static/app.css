@@ -39,6 +39,8 @@ button:hover, .button:hover { background: #054575; }
 .watch-card { display: flex; justify-content: space-between; align-items: center; gap: 1rem; background: white; border: 1px solid #d3dce6; border-radius: .5rem; padding: 1.05rem 1.2rem; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05); }
 .watch-entry.has-matches .watch-card { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .watch-card p:last-child { margin-bottom: 0; }
+.watch-summary { display: inline-block; margin: 0 0 1rem; padding: .45rem .8rem; border: 1px solid #d5dde7; border-radius: 999px; background: #fff; color: #36414d; font-size: .93rem; }
+.watch-summary.has-matches { border-color: #a8cdec; background: #e3f1fc; color: #063b66; }
 .watch-meta { color: #36414d; font-size: .95rem; margin: .25rem 0 .35rem; }
 .watch-status-line { margin: .2rem 0 0; font-size: .93rem; }
 .watch-matches { background: #f6faff; border: 1px solid #bfd4ea; border-top: 0; border-radius: 0 0 .5rem .5rem; padding: .95rem 1.2rem; }

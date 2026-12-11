@@ -252,6 +252,8 @@ class WebAppTests(unittest.TestCase):
         self.assertNotIn("Smart Austin Room (MC 3.232)", body_a)
         self.assertNotIn("https://libcal.utdallas.edu/space/25196", body_a)
         self.assertNotIn("16:00", body_a)
+        summary = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", body_a))
+        self.assertIn("1 active watch · 1 with open rooms", summary)
 
         # Student A cannot view or cancel Student B's watch
         self.assertEqual(client_a.get(f"/watches/{watch_b['id']}/cancel").status_code, 404)

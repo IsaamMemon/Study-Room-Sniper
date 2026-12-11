@@ -12,6 +12,16 @@
   </div>
 </div>
 {% if watches %}
+{% set tally = namespace(active=0, matched=0) %}
+{% for watch in watches %}
+  {% set watch_id = _value(watch, 'id') %}
+  {% if format_watch(watch).status_key == 'active' %}{% set tally.active = tally.active + 1 %}{% endif %}
+  {% if alerts_by_watch is defined and watch_id is not none and (alerts_by_watch.get(watch_id) or alerts_by_watch.get(watch_id|int)) %}{% set tally.matched = tally.matched + 1 %}{% endif %}
+{% endfor %}
+<p class="watch-summary{% if tally.matched %} has-matches{% endif %}">
+  <strong>{{ tally.active }}</strong> active watch{% if tally.active != 1 %}es{% endif %}
+  · <strong>{{ tally.matched }}</strong> with open rooms
+</p>
 <div class="watch-list">
   {% for watch in watches %}
   {% set watch_id = _value(watch, 'id') %}
