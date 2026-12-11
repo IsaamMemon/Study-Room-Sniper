@@ -200,6 +200,12 @@ class Repository:
             ).fetchone()
             return dict(row)
 
+    def find_student_id(self, netid: str) -> int | None:
+        """Return the id for a NetID, or None if no such student exists."""
+        with closing(connect(self.path)) as conn:
+            row = conn.execute("SELECT id FROM students WHERE netid = ?", (netid,)).fetchone()
+        return None if row is None else int(row["id"])
+
     def list_watches(self, student_id: int) -> list[dict[str, object]]:
         """Return only the given student's watches, newest first."""
         self.expire_due_watches()

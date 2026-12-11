@@ -545,6 +545,16 @@ def _watch_form_context(
 def _student_required(view: Callable[..., Any]) -> Callable[..., Any]:
     @wraps(view)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
+        session_id = session.get("student_id")
+        find_student_id = getattr(_get_repository(), "find_student_id", None)
+        if (
+            session_id
+            and find_student_id is not None
+            and find_student_id(session.get("student_netid", "")) != int(session_id)
+        ):
+            # The cookie outlived its database (for example after switching
+            # demo databases), so its id may now belong to someone else.
+            session.clear()
         if not session.get("student_id"):
             flash("Sign in with the local demo identity to continue.", "info")
             next_target = request.path
