@@ -387,6 +387,24 @@ class WorkerCommandTests(unittest.TestCase):
         with transaction(self.repository.path, immediate=False) as conn:
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM read_cycles").fetchone()[0], 0)
 
+    def test_locked_database_fails_the_cycle_cleanly(self):
+        import sqlite3
+
+        now = datetime.now(timezone.utc)
+        self.config["open_windows"] = [{
+            "opens": (now - timedelta(seconds=1)).isoformat(),
+            "closes": (now + timedelta(minutes=2)).isoformat(),
+        }]
+        with patch(
+            "study_room_sniper.cycles.run_live_cycle",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ), patch("urllib.request.OpenerDirector.open") as request:
+            result = self.invoke_worker("--once")
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertNotIsInstance(result.exception, sqlite3.Error)
+        self.assertIn("OperationalError", result.output)
+        request.assert_not_called()
+
     def test_three_request_budget_waits_for_fresh_catalogue_confirmation(self):
         now = datetime.now(timezone.utc)
         start = datetime.combine(now.astimezone(CAMPUS_ZONE).date() + timedelta(days=1), time(10), CAMPUS_ZONE)

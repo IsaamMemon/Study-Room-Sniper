@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import json
+import sqlite3
 import sys
 from time import monotonic, sleep
 from typing import TextIO
@@ -228,7 +229,9 @@ def availability_worker(config: TextIO, once: bool, check: bool, show_emails: bo
                 if once:
                     raise click.ClickException(f"Availability read deferred for {delay:.0f} seconds") from exc
                 return delay
-            except ScraperError as exc:
+            except (ScraperError, sqlite3.Error) as exc:
+                # A busy database (for example a backup holding a lock) should
+                # skip this cycle, not stop the worker.
                 if once:
                     raise click.ClickException(type(exc).__name__) from exc
                 click.echo(f"Availability cycle failed ({type(exc).__name__}).", err=True)
