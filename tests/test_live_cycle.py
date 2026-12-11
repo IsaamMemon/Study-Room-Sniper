@@ -736,12 +736,12 @@ class LiveCycleTests(unittest.TestCase):
         )
 
         # Cycle 1: cache miss -> 1 HTML GET + 1 grid POST
-        snap1 = reader.read((self.target,))
+        reader.read((self.target,))
         self.assertEqual((get_calls, post_calls), (1, 1))
 
         # Cycle 2 within TTL: cache hit -> skips HTML GET
         now_mono += 100.0
-        snap2 = reader.read((self.target,))
+        reader.read((self.target,))
         self.assertEqual((get_calls, post_calls), (1, 2))
 
         # Read error invalidates cache -> next read re-fetches HTML GET
