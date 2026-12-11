@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from study_room_libcal import AvailabilitySnapshot, Room, Slot
 from study_room_sniper.availability.reader import LiveAvailabilityReader
@@ -72,25 +73,32 @@ class LiveClaimProvenanceTests(unittest.TestCase):
                     [(item_id, confirmed["cycle_id"])],
                 )
 
-    def test_snapshot_replay_skips_slots_that_already_started(self):
+    def test_only_the_built_in_demo_skips_slots_that_already_started(self):
         now = datetime.now(CAMPUS_ZONE).replace(second=0, microsecond=0)
         start = now - timedelta(minutes=60)
         if start.date() != now.date():
             self.skipTest("needs an hour of today already behind us")
-        with TemporaryDirectory() as directory:
-            repo = Repository(Path(directory) / "availability.sqlite3")
-            student = repo.get_or_create_student("student", "student@example.test")
-            repo.create_watch(student["id"], now.date().isoformat(), "00:00", "23:59", 2)
-            sample = json.dumps({
-                "rooms": [{"source_room_id": "101", "name": "Room", "capacity": 4, "active": True}],
-                "slots": [{
-                    "room_id": "101",
-                    "slot_start": start.isoformat(),
-                    "slot_end": (start + timedelta(minutes=30)).isoformat(),
-                    "is_free": True,
-                }],
-            })
-            with redirect_stdout(StringIO()):
-                result = run_fixture_cycle(repo, snapshot=StringIO(sample))
-            self.assertEqual(result["watch_slot_items_claimed"], 0)
-            self.assertEqual(result["alert_recipients"], 0)
+        rooms = [{"source_room_id": "101", "name": "Room", "capacity": 4, "active": True}]
+        slots = [{
+            "room_id": "101",
+            "slot_start": start.isoformat(),
+            "slot_end": (start + timedelta(minutes=30)).isoformat(),
+            "is_free": True,
+        }]
+        for label, run in (
+            # A saved snapshot is replayed as recorded, so its match still counts.
+            ("saved snapshot", lambda repo: run_fixture_cycle(
+                repo, snapshot=StringIO(json.dumps({"rooms": rooms, "slots": slots}))
+            )),
+            # The built-in demo is meant to look current, so a started slot is skipped.
+            ("built-in demo", lambda repo: run_fixture_cycle(repo)),
+        ):
+            with self.subTest(source=label), TemporaryDirectory() as directory:
+                repo = Repository(Path(directory) / "availability.sqlite3")
+                student = repo.get_or_create_student("student", "student@example.test")
+                repo.create_watch(student["id"], now.date().isoformat(), "00:00", "23:59", 2)
+                with patch("study_room_sniper.availability.fixtures.load_fixture",
+                           return_value=(rooms, slots)), redirect_stdout(StringIO()):
+                    result = run(repo)
+                expected = 1 if label == "saved snapshot" else 0
+                self.assertEqual(result["watch_slot_items_claimed"], expected)

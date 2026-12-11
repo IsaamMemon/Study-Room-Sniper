@@ -219,6 +219,7 @@ def _finish_cycle(
     *,
     candidates: dict[int, list[dict[str, Any]]] | None = None,
     confirmation: LiveConfirmation | None = None,
+    starts_after: datetime | None = None,
 ) -> tuple[dict[int, AlertBatch], int, int]:
     # This revision follows what the availability page can display, independent
     # of the read timestamp, grid row ordering, and changes to already booked slots.
@@ -237,10 +238,7 @@ def _finish_cycle(
         # Check watch status again after the network reads and claim under the same write lock.
         watches = _active_watches(conn)
         if candidates is None:
-            # Snapshot replays can be older than the slots they contain.
-            candidates = _candidates(
-                conn, watches, rooms, slots, starts_after=datetime.now(timezone.utc)
-            )
+            candidates = _candidates(conn, watches, rooms, slots, starts_after=starts_after)
         if confirmation is not None:
             # A slot may start while confirmation runs or while SQLite is waiting on another writer.
             now = datetime.now(timezone.utc)
@@ -290,7 +288,15 @@ def run_fixture_cycle(
     repo.expire_due_watches()
     cycle_id = _start_cycle(repo, len(rooms))
     try:
-        grouped, claimed_items, checked = _finish_cycle(repo, cycle_id, rooms, slots)
+        # The built-in demo uses current times, so skip slots that already
+        # started. A saved snapshot is replayed as recorded, whatever its age.
+        grouped, claimed_items, checked = _finish_cycle(
+            repo,
+            cycle_id,
+            rooms,
+            slots,
+            starts_after=datetime.now(timezone.utc) if snapshot is None else None,
+        )
     except Exception as exc:
         _fail_cycle(repo, cycle_id, exc)
         raise
