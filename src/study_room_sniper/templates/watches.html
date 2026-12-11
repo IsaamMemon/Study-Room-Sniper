@@ -20,7 +20,7 @@
 {% endfor %}
 <p class="watch-summary{% if tally.matched %} has-matches{% endif %}">
   <strong>{{ tally.active }}</strong> active watch{% if tally.active != 1 %}es{% endif %}
-  · <strong>{{ tally.matched }}</strong> with open rooms
+  · <strong>{{ tally.matched }}</strong> with matches
 </p>
 <div class="watch-list">
   {% for watch in watches %}

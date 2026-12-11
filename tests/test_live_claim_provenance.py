@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from study_room_libcal import AvailabilitySnapshot, Room, Slot
+from study_room_sniper.availability.fixtures import load_fixture
 from study_room_sniper.availability.reader import LiveAvailabilityReader
 from study_room_sniper.campus_time import CAMPUS_ZONE
 from study_room_sniper.cycles import run_fixture_cycle, run_live_cycle
@@ -73,32 +74,35 @@ class LiveClaimProvenanceTests(unittest.TestCase):
                     [(item_id, confirmed["cycle_id"])],
                 )
 
-    def test_only_the_built_in_demo_skips_slots_that_already_started(self):
-        now = datetime.now(CAMPUS_ZONE).replace(second=0, microsecond=0)
-        start = now - timedelta(minutes=60)
-        if start.date() != now.date():
-            self.skipTest("needs an hour of today already behind us")
-        rooms = [{"source_room_id": "101", "name": "Room", "capacity": 4, "active": True}]
-        slots = [{
-            "room_id": "101",
-            "slot_start": start.isoformat(),
-            "slot_end": (start + timedelta(minutes=30)).isoformat(),
-            "is_free": True,
-        }]
-        for label, run in (
-            # A saved snapshot is replayed as recorded, so its match still counts.
-            ("saved snapshot", lambda repo: run_fixture_cycle(
-                repo, snapshot=StringIO(json.dumps({"rooms": rooms, "slots": slots}))
-            )),
-            # The built-in demo is meant to look current, so a started slot is skipped.
-            ("built-in demo", lambda repo: run_fixture_cycle(repo)),
+    def test_builtin_fixture_skips_started_slots_but_saved_replay_can_claim_them(self):
+        today = datetime.now(CAMPUS_ZONE).date()
+        afternoon = datetime.combine(today, time(14, 15), CAMPUS_ZONE)
+        rooms, slots = load_fixture(today)
+        sample = StringIO(json.dumps({"rooms": rooms, "slots": slots}))
+
+        class AfternoonClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return afternoon.astimezone(tz)
+
+        with (
+            TemporaryDirectory() as directory,
+            patch("study_room_sniper.availability.fixtures.load_fixture", return_value=(rooms, slots)),
+            patch("study_room_sniper.cycles.datetime", AfternoonClock),
+            patch("study_room_sniper.db.datetime", AfternoonClock),
+            redirect_stdout(StringIO()),
         ):
-            with self.subTest(source=label), TemporaryDirectory() as directory:
-                repo = Repository(Path(directory) / "availability.sqlite3")
-                student = repo.get_or_create_student("student", "student@example.test")
-                repo.create_watch(student["id"], now.date().isoformat(), "00:00", "23:59", 2)
-                with patch("study_room_sniper.availability.fixtures.load_fixture",
-                           return_value=(rooms, slots)), redirect_stdout(StringIO()):
-                    result = run(repo)
-                expected = 1 if label == "saved snapshot" else 0
-                self.assertEqual(result["watch_slot_items_claimed"], expected)
+            repo = Repository(Path(directory) / "availability.sqlite3")
+            student = repo.get_or_create_student("student", "student@example.test")
+            watch = repo.create_watch(student["id"], today.isoformat(), "14:00", "16:30", 6)
+            built_in = run_fixture_cycle(repo)
+            first_alerts = repo.list_watch_alerts(student["id"])[watch["id"]]
+            saved = run_fixture_cycle(repo, snapshot=sample)
+            alerts = repo.list_watch_alerts(student["id"])[watch["id"]]
+
+        self.assertEqual(built_in["watch_slot_items_claimed"], 1)
+        self.assertEqual([alert["source_room_id"] for alert in first_alerts], ["fixture-room-03"])
+        self.assertEqual(saved["watch_slot_items_claimed"], 1)
+        self.assertEqual({alert["source_room_id"] for alert in alerts}, {
+            "fixture-room-02", "fixture-room-03",
+        })

@@ -1222,9 +1222,6 @@ def parse_slots_json(
         is_ignored = item_id in ignored_ids or (ignore_unknown_rooms and room is None)
         if room is None and not is_ignored:
             raise ValidationError(f"Slot entry references unknown room itemId: {item_id}")
-        if is_ignored:
-            continue
-        assert room is not None
 
         if "start" not in entry:
             raise ValidationError(f"Slot entry at index {idx} missing 'start'")
@@ -1261,6 +1258,10 @@ def parse_slots_json(
             else:
                 bookable = False
                 raw_class_name = raw_cls
+
+        if is_ignored:
+            continue
+        assert room is not None
 
         if not room.active:
             bookable = False
