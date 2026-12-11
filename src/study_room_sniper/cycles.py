@@ -237,7 +237,10 @@ def _finish_cycle(
         # Check watch status again after the network reads and claim under the same write lock.
         watches = _active_watches(conn)
         if candidates is None:
-            candidates = _candidates(conn, watches, rooms, slots)
+            # Snapshot replays can be older than the slots they contain.
+            candidates = _candidates(
+                conn, watches, rooms, slots, starts_after=datetime.now(timezone.utc)
+            )
         if confirmation is not None:
             # A slot may start while confirmation runs or while SQLite is waiting on another writer.
             now = datetime.now(timezone.utc)

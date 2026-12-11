@@ -71,3 +71,26 @@ class LiveClaimProvenanceTests(unittest.TestCase):
                     )],
                     [(item_id, confirmed["cycle_id"])],
                 )
+
+    def test_snapshot_replay_skips_slots_that_already_started(self):
+        now = datetime.now(CAMPUS_ZONE).replace(second=0, microsecond=0)
+        start = now - timedelta(minutes=60)
+        if start.date() != now.date():
+            self.skipTest("needs an hour of today already behind us")
+        with TemporaryDirectory() as directory:
+            repo = Repository(Path(directory) / "availability.sqlite3")
+            student = repo.get_or_create_student("student", "student@example.test")
+            repo.create_watch(student["id"], now.date().isoformat(), "00:00", "23:59", 2)
+            sample = json.dumps({
+                "rooms": [{"source_room_id": "101", "name": "Room", "capacity": 4, "active": True}],
+                "slots": [{
+                    "room_id": "101",
+                    "slot_start": start.isoformat(),
+                    "slot_end": (start + timedelta(minutes=30)).isoformat(),
+                    "is_free": True,
+                }],
+            })
+            with redirect_stdout(StringIO()):
+                result = run_fixture_cycle(repo, snapshot=StringIO(sample))
+            self.assertEqual(result["watch_slot_items_claimed"], 0)
+            self.assertEqual(result["alert_recipients"], 0)
