@@ -25,6 +25,10 @@ class ValidationError(ScraperError):
     """Raised when parsed values or configuration fail schema or invariant checks."""
 
 
+class AmbiguousLocalTimeError(ValidationError):
+    """Raised when a naive local time is repeated or skipped at a DST change."""
+
+
 class SourcePolicyError(ScraperError):
     """Raised when a live read violates source approval, URL, or credential policy."""
 
@@ -172,7 +176,9 @@ def _parse_iso_datetime(
         local = value.replace(tzinfo=default_tz)
         offset = local.utcoffset()
         if offset is None or offset != local.replace(fold=1).utcoffset():
-            raise ValidationError(f"{name} requires an explicit UTC offset at a time change")
+            raise AmbiguousLocalTimeError(
+                f"{name} requires an explicit UTC offset at a time change"
+            )
         value = value.replace(tzinfo=timezone(offset))
     try:
         value.astimezone(timezone.utc)
